@@ -24,6 +24,7 @@ STEPS = 12  # agent graph steps per reply: about five model calls with tool roun
 # (on battery) slept, and its next connection, from a tap or the wake word, starts a new, blank conversation.
 SLEEP = 300
 CHECK = 10  # seconds Home reuses the server's answer about the model
+SEARCH_LABELS = {"duckduckgo": "DuckDuckGo", "tavily": "Tavily"}
 
 
 def loaded(seconds):
@@ -34,19 +35,20 @@ class Local:
     mic_rate = RATE  # the endpointer's rate, which Qwen3-ASR also expects
     visemes = True  # Kokoro times every phoneme, so the robot's mouth can follow the words
 
-    def __init__(self, speech, prompts, model, url, memory, reasoning):
+    def __init__(self, speech, prompts, model, url, memory, reasoning, web_search="duckduckgo"):
         """url is the model server's base URL, as in http://127.0.0.1:1234/v1."""
         self.speech, self.prompts, self.model, self.url, self.memory_path = speech, prompts, model, url, memory
-        self.reasoning = reasoning
+        self.reasoning, self.web_search = reasoning, web_search
         self.stack = contextlib.AsyncExitStack()
         self.search = None
+        self.search_provider = web_search
         self.checked = (float("-inf"), None)  # when Home last asked the server, and the row it made
 
     async def start(self):
         self.chat = agent.chat_model(self.url, self.model, self.reasoning)
         # Its pooled connections belong to this event loop, so close them with it rather than at garbage collection.
         self.stack.push_async_callback(self.chat.root_async_client.close)
-        self.search = agent.tavily_search()
+        self.search, self.search_provider = agent.web_search(self.web_search)
         self.memory = await self.stack.enter_async_context(AsyncSqliteSaver.from_conn_string(str(self.memory_path)))
         # Per robot: how many conversations it has started, and when it was last connected.
         await self.memory.conn.execute(
@@ -69,8 +71,9 @@ class Local:
         return [row("Mode", "Local"), await self.model_row(),
                 row("Speech recognition", settings.speech.asr.rsplit("/", 1)[-1], loaded(self.speech.ready.get("asr"))),
                 row("Speech synthesis", settings.speech.tts.rsplit("/", 1)[-1], loaded(self.speech.ready.get("tts"))),
-                row("Web search", "Tavily") if self.search
-                else row("Web search", "Off", "Set TAVILY_API_KEY to turn it on")]
+                row("Web search", SEARCH_LABELS[self.search_provider],
+                    "TAVILY_API_KEY is not set in .env" if self.search_provider != self.web_search else None,
+                    problem=self.search_provider != self.web_search)]
 
     async def model_row(self):
         """The language model and whether its server lists it, asked at most every CHECK seconds."""

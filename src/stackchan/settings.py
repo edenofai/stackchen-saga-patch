@@ -61,6 +61,9 @@ class Local(Section):
                                                   "model for camera questions.")
     reasoning: Literal["none", "low", "medium", "high"] = Field(
         "low", title="Reasoning", description="How much the model thinks before it replies. Higher levels think longer.")
+    web_search: Literal["duckduckgo", "tavily"] = Field(
+        "duckduckgo", title="Web search",
+        description="Search engine for Local mode. DuckDuckGo needs no API key; Tavily requires TAVILY_API_KEY in .env.")
 
 
 class Voices(Section):

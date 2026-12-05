@@ -14,7 +14,7 @@ def backend_for(args, parser, settings, prompts):
         except ImportError as exc:
             parser.error(f"Local mode needs its extra dependencies ({exc.name}). Run: uv sync --extra local")
         return Local(Speech(settings.path("models")), prompts, settings.local.model, settings.local.base_url,
-                     settings.path("memory"), settings.local.reasoning)
+                     settings.path("memory"), settings.local.reasoning, settings.local.web_search)
 
     from .realtime import Realtime
     key = os.environ.get("OPENAI_API_KEY")
@@ -49,7 +49,7 @@ def main():
     # Warnings in yellow and errors in red, unless the output is a file or NO_COLOR is set (no-color.org).
     terminal.setFormatter(Terminal(color=sys.stderr.isatty() and not os.environ.get("NO_COLOR")))
     logging.basicConfig(level=logging.INFO, handlers=[terminal])
-    for name in ("httpx", "httpx2"):  # one line per model request otherwise
+    for name in ("httpx", "httpx2", "primp"):  # one line per model or search request otherwise
         logging.getLogger(name).setLevel(logging.WARNING)
     logging.getLogger("langchain_openai").setLevel(logging.WARNING)  # a note about the system proxy otherwise
     log = Log()  # the lines the console's Home page shows

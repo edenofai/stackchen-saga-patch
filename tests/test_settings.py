@@ -66,6 +66,16 @@ class SettingsTest(unittest.TestCase):
         del data["local"]["base_url"]
         self.assertEqual(config.validate(data).local.base_url, "http://127.0.0.1:1234/v1")
 
+    def test_web_search_defaults_to_duckduckgo(self):
+        """A settings.json from before the web_search setting defaults to DuckDuckGo."""
+        data = json.loads((ROOT / "settings.json").read_text(encoding="utf-8"))
+        del data["local"]["web_search"]
+        self.assertEqual(config.validate(data).local.web_search, "duckduckgo")
+        self.assertEqual(config.validate({**data, "local": {**data["local"], "web_search": "tavily"}}).local.web_search,
+                         "tavily")
+        with self.assertRaises(Invalid):
+            config.validate({**data, "local": {**data["local"], "web_search": "bing"}})
+
     def test_bad_files_explain_themselves(self):
         folder = temp_folder(self)
         with self.assertRaisesRegex(SettingsError, "missing"):

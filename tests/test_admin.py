@@ -143,12 +143,15 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         with mock.patch.dict(os.environ, {"TAVILY_API_KEY": ""}):
             status, local, _ = await self.api("GET", "/admin/api/preview?backend=local")
         self.assertEqual(status, 200)
-        self.assertEqual((local["search"], local["search_available"]), (False, False))
+        self.assertTrue(local["search"])
         self.assertTrue(local["system"].startswith("Test prompt\n\n"))
         self.assertTrue(local["system"].endswith(self.prompts["system/spoken"]))
-        self.assertNotIn(SEARCH_INSTRUCTIONS, local["system"])
+        self.assertIn(SEARCH_INSTRUCTIONS, local["system"])
         self.assertEqual([tool["name"] for tool in local["tools"]],
-                         ["show_emotion", "end_conversation", "look", "nod", "shake_head", "take_photo"])
+                         ["show_emotion", "end_conversation", "search_web", "look", "nod", "shake_head", "take_photo"])
+        _, local_quiet, _ = await self.api("GET", "/admin/api/preview?backend=local&search=0")
+        self.assertNotIn(SEARCH_INSTRUCTIONS, local_quiet["system"])
+        self.assertNotIn("search_web", [tool["name"] for tool in local_quiet["tools"]])
 
         _, realtime, _ = await self.api("GET", "/admin/api/preview?backend=realtime")
         self.assertTrue(realtime["search"])
@@ -199,6 +202,32 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
             _, body, tag = await self.api("GET", path)
             self.assertIs(body["data"]["speech"]["show_speech_bubble"], enabled)
             self.assertIs(body["restart_needed"], enabled)
+
+    async def test_web_search_setting_requires_tavily_key(self):
+        path = "/admin/api/settings"
+        with mock.patch.dict(os.environ, {"TAVILY_API_KEY": ""}):
+            status, body, tag = await self.api("GET", path)
+            self.assertEqual(status, 200)
+            self.assertFalse(body["tavily_available"])
+            self.assertEqual(body["data"]["local"]["web_search"], "duckduckgo")
+            data = body["data"]
+            data["local"]["web_search"] = "tavily"
+            status, error, _ = await self.api("PUT", path, {"data": data}, tag)
+            self.assertEqual(status, 400)
+            self.assertEqual(error["errors"], [{"path": "local.web_search",
+                                                "message": "Set TAVILY_API_KEY in .env to use Tavily"}])
+
+        with mock.patch.dict(os.environ, {"TAVILY_API_KEY": "tvly-test"}):
+            _, body, tag = await self.api("GET", path)
+            self.assertTrue(body["tavily_available"])
+            data = body["data"]
+            data["local"]["web_search"] = "tavily"
+            status, _, tag = await self.api("PUT", path, {"data": data}, tag)
+            self.assertEqual(status, 200)
+            saved = json.loads(self.settings_file.read_text(encoding="utf-8"))
+            self.assertEqual(saved["local"]["web_search"], "tavily")
+            data["local"]["web_search"] = "duckduckgo"
+            self.assertEqual((await self.api("PUT", path, {"data": data}, tag))[0], 200)
 
     async def test_models(self):
         async def models(request):

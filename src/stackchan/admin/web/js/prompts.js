@@ -185,9 +185,7 @@ async function renderPreview() {
       h("label", { class: "check" },
         h("input", { type: "checkbox", checked: data.search, onchange: (event) => {
           preview.search = event.target.checked; renderPreview(); } }),
-        "With web search"),
-      data.search_available ? null
-        : h("span", { class: "muted small" }, "Web search is off on this bridge. Set TAVILY_API_KEY to turn it on.")),
+        "With web search")),
     h("div", { class: "pane-body" },
       unsaved ? notice("warn", `${plural(unsaved, "unsaved prompt")} not shown. Save to include `
         + `${unsaved === 1 ? "it" : "them"}.`, { alert: false }) : null,

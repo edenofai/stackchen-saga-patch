@@ -26,7 +26,7 @@ Run one bridge at a time. Stop the running bridge before switching modes.
 
 ### Local on Apple Silicon
 
-Qwen3-ASR listens, a model on any OpenAI-compatible server handles the conversation, and Kokoro speaks. With the server on your Mac, such as LM Studio, Ollama, or [oMLX](docs/omlx.md), audio, photos, and reasoning stay on it. Add `TAVILY_API_KEY` to send web searches to Tavily.
+Qwen3-ASR listens, a model on any OpenAI-compatible server handles the conversation, and Kokoro speaks. With the server on your Mac, such as LM Studio, Ollama, or [oMLX](docs/omlx.md), audio, photos, and reasoning stay on it. Web search uses DuckDuckGo by default (no API key needed); set `TAVILY_API_KEY` in `.env` to enable Tavily under **Local agent** in **Settings**.
 
 Start the model server, then set **Base URL** under **Local agent** in the [console](#chapter-5-tune-stackchan) to its OpenAI-compatible address, usually ending in `/v1`. The default, `http://127.0.0.1:1234/v1`, is LM Studio’s server, started from its **Developer** tab. Ollama’s is `http://127.0.0.1:11434/v1`. **Model** then lists the server’s models. Choose one with tool use, and a vision model for camera questions. If the server needs an API key, set `LLM_API_KEY` in `.env`. **Reasoning**, also under **Local agent**, sets how much the model thinks before it replies. The default, `low`, makes it call its tools when asked, such as to nod, for about 2 s more per reply. `none` replies fastest but often only says it nodded. Reasoning settings work only with a server and model that honor them. [LM Studio server guide](https://lmstudio.ai/docs/developer/core/server)
 
@@ -72,7 +72,7 @@ uv run --locked --env-file .env stackchan
 | “Nod.” | `nod` tilts the head 8° and back twice. StackChan keeps talking while it moves. |
 | “Shake your head.” | `shake_head` turns the head up to 8° to each side twice, then returns to its starting angle. |
 | “What am I holding?” | StackChan takes one photo for the active model. The bridge handles the JPEG in memory. |
-| “What’s the weather in New York?” | With web search enabled, StackChan looks it up and names a source. |
+| “What’s the weather in New York?” | StackChan looks it up on the web and names a source. |
 | “Good night, StackChan.” | StackChan says goodbye, turns to face forward, and closes the session. It faces forward again when it falls asleep. Two minutes of silence also ends the session. |
 
 StackChan’s personality, including the gestures above, is in `prompts/personality.md`. In local mode, **Voice by language** in the console picks the Kokoro voice for each language. [Personality](prompts/personality.md) · [Kokoro voice catalog](https://huggingface.co/mlx-community/Kokoro-82M-bf16/blob/main/VOICES.md)
@@ -93,7 +93,7 @@ The bridge serves a console that shows how StackChan is doing and edits its prom
 
   ![StackChan console with the Personality editor open and the Full system prompt option under Review.](docs/screenshots/console-prompts.webp)
 
-- **Settings** edits `settings.json`, including the server address, the local model server’s base URL, models, the local model’s reasoning, and voices. Under **Local speech**, enable **Show speech bubble** to display each sentence on StackChan’s screen as it speaks. The bubble is off by default. Robot timings and head limits stay in the code. The bridge reads `settings.json` at startup, so restart the bridge after saving. You can also edit the file by hand. VS Code shows each setting’s description from `settings.schema.json`.
+- **Settings** edits `settings.json`, including the server address, the local model server’s base URL, models, voices, and under **Local agent**, reasoning and **Web search** (DuckDuckGo by default; Tavily requires `TAVILY_API_KEY` in `.env` and is disabled without it). Under **Local speech**, enable **Show speech bubble** to display each sentence on StackChan’s screen as it speaks. The bubble is off by default. Robot timings and head limits stay in the code. The bridge reads `settings.json` at startup, so restart the bridge after saving. You can also edit the file by hand. VS Code shows each setting’s description from `settings.schema.json`.
 
 Secrets stay in `.env`. Set `STACKCHAN_SETTINGS` to load a settings file from somewhere else. [Settings](settings.json) · [Prompts](prompts/)
 

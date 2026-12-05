@@ -9,7 +9,7 @@ from aiohttp import web
 
 from .. import llm
 from ..prompts import REGISTRY
-from ..settings import Conflict, Invalid, SettingsFile, schema, settings
+from ..settings import Conflict, Invalid, SettingsFile, schema, settings, validate
 from ..status import Log, row
 from ..tools import NATIVE_GESTURES, Toolbox, system_prompt
 
@@ -99,11 +99,10 @@ class Admin:
         backend = request.query.get("backend", "local")
         if backend not in ("local", "realtime"):
             return problem(400, "backend must be local or realtime")
-        has_search = backend == "realtime" or bool(os.environ.get("TAVILY_API_KEY"))
-        search = request.query.get("search", "1" if has_search else "0") == "1"
+        search = request.query.get("search", "1") == "1"
         self.prompts.reload()
         return web.json_response({
-            "backend": backend, "search": search, "search_available": has_search,
+            "backend": backend, "search": search,
             "system": system_prompt(self.prompts, search, spoken=backend == "local"),
             "tools": Toolbox.tool_specs(search, head=True, camera=True, native_tools=NATIVE_GESTURES.values()),
         })
@@ -114,14 +113,32 @@ class Admin:
         except (OSError, ValueError) as exc:
             return problem(500, f"Can't read settings.json ({exc}). Fix the file, then try again.")
         running = settings.model_dump(mode="json")
-        return web.json_response({"data": data, "schema": schema(), "restart_needed": data != running},
+        return web.json_response({"data": data, "schema": schema(), "restart_needed": data != running,
+                                  "tavily_available": bool(os.environ.get("TAVILY_API_KEY"))},
                                  headers={"ETag": tag})
 
     async def save_settings(self, request):
         body = await json_body(request)
         if not isinstance(body.get("data"), dict):
             return problem(400, "Send the settings as {\"data\": {...}}")
-        return saved(lambda if_match: self.settings_file.save(body["data"], if_match), request)
+
+        def save(if_match):
+            errors = []
+            try:
+                validated = validate(body["data"])
+            except Invalid as exc:
+                errors = exc.errors
+                validated = None
+            local = body["data"].get("local")
+            wants_tavily = (validated.local.web_search == "tavily" if validated
+                            else isinstance(local, dict) and local.get("web_search") == "tavily")
+            if wants_tavily and not os.environ.get("TAVILY_API_KEY"):
+                errors.append({"path": "local.web_search", "message": "Set TAVILY_API_KEY in .env to use Tavily"})
+            if errors:
+                raise Invalid(errors)
+            return self.settings_file.save(body["data"], if_match)
+
+        return saved(save, request)
 
     async def models(self, request):
         """The models the server at ?url= lists, for the local model dropdown: the page's base URL, saved or not."""

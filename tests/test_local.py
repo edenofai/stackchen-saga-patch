@@ -256,7 +256,8 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             first, second = self.requests
             self.assertEqual(first["model"], "test-model")  # from the model setting
             self.assertEqual(first["reasoning_effort"], "low")  # from the reasoning setting
-            self.assertEqual([t["function"]["name"] for t in first["tools"]], ["show_emotion", "end_conversation", "look"])
+            self.assertEqual([t["function"]["name"] for t in first["tools"]],
+                             ["show_emotion", "end_conversation", "search_web", "look"])
             system = first["messages"][0]["content"]
             self.assertTrue(system.startswith("Test prompt\n\n"))
             self.assertTrue(system.endswith(self.prompts["system/spoken"]))
@@ -529,7 +530,22 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rows["Mode"]["value"], "Local")
         model = rows["Language model"]
         self.assertEqual((model["value"], model["note"], model["problem"]), ("test-model", self.base_url, False))
-        self.assertEqual((rows["Web search"]["value"], rows["Web search"]["problem"]), ("Off", False))
+        self.assertEqual((rows["Web search"]["value"], rows["Web search"]["problem"]), ("DuckDuckGo", False))
+        tavily_fallback = Local(self.speech, self.prompts, "test-model", self.base_url, self.memory, "low", "tavily")
+        with self.assertLogs(level="WARNING"):
+            await tavily_fallback.start()
+        self.addAsyncCleanup(tavily_fallback.stop)
+        fallback_row = {r["label"]: r for r in await tavily_fallback.describe()}["Web search"]
+        self.assertEqual((fallback_row["value"], fallback_row["problem"]), ("DuckDuckGo", True))
+        self.assertIn("TAVILY_API_KEY", fallback_row["note"])
+        self.assertIsNotNone(tavily_fallback.search)
+        with mock.patch.dict(os.environ, {"TAVILY_API_KEY": "tvly-test"}):
+            tavily_on = Local(self.speech, self.prompts, "test-model", self.base_url, self.memory, "low", "tavily")
+            await tavily_on.start()
+            self.addAsyncCleanup(tavily_on.stop)
+            on_row = {r["label"]: r for r in await tavily_on.describe()}["Web search"]
+            self.assertEqual((on_row["value"], on_row["problem"]), ("Tavily", False))
+            self.assertIsNotNone(tavily_on.search)
         self.speech.ready["asr"] = 1.04
         self.assertEqual((await self.backend.describe())[2]["note"], "Loaded in 1.0s")
         self.backend.model = "missing"
@@ -646,6 +662,43 @@ class TavilyTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("error", await agent.tavily_search()("anything"))
         with mock.patch.dict(os.environ, clear=True):
             self.assertIsNone(agent.tavily_search())
+
+
+class DuckDuckGoTest(unittest.IsolatedAsyncioTestCase):
+    async def test_search_is_trimmed_and_fails_softly(self):
+        from langchain_community.utilities import DuckDuckGoSearchAPIWrapper
+
+        found = [{"title": f"T{n}", "link": f"https://e.org/{n}", "snippet": "x" * 900} for n in range(5)]
+        with mock.patch.object(DuckDuckGoSearchAPIWrapper, "results", return_value=found) as invoke:
+            search, provider = agent.web_search("duckduckgo")
+            self.assertEqual(provider, "duckduckgo")
+            result = await search("weather in Shanghai today")
+        invoke.assert_called_once_with("weather in Shanghai today", 3, source="text")
+        self.assertEqual(result, {"sources": [{"title": f"T{n}", "url": f"https://e.org/{n}",
+                                               "content": "x" * 300} for n in range(3)],
+                                  "note": "Answer in one or two short spoken sentences with the key facts."})
+        for empty in ([], [{"Result": "No good DuckDuckGo Search Result was found"}]):
+            with mock.patch.object(DuckDuckGoSearchAPIWrapper, "results", return_value=empty):
+                self.assertEqual(await agent.duckduckgo_search()("nothing"),
+                                 {"error": "No results were found for this lookup."})
+        with mock.patch.object(DuckDuckGoSearchAPIWrapper, "results", side_effect=RuntimeError("blocked")):
+            self.assertIn("error", await agent.duckduckgo_search()("anything"))
+        with mock.patch.dict(os.environ, clear=True), self.assertLogs(level="WARNING"):
+            fallback, provider = agent.web_search("tavily")
+            self.assertEqual(provider, "duckduckgo")
+            self.assertTrue(callable(fallback))
+        with mock.patch.dict(os.environ, clear=True):
+            with mock.patch("stackchan.agent.urllib.request.getproxies",
+                            return_value={"https": "http://127.0.0.1:1082"}):
+                agent.duckduckgo_search()
+                self.assertEqual(os.environ.get("DDGS_PROXY"), "http://127.0.0.1:1082")
+        with mock.patch.dict(os.environ, {"DDGS_PROXY": "http://127.0.0.1:9999"}, clear=True):
+            with mock.patch("stackchan.agent.urllib.request.getproxies",
+                            return_value={"https": "http://127.0.0.1:1082"}):
+                agent.duckduckgo_search()
+                self.assertEqual(os.environ.get("DDGS_PROXY"), "http://127.0.0.1:9999")
+        with self.assertRaises(ValueError):
+            agent.web_search("other")
 
 
 class PartsTest(unittest.TestCase):

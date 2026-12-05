@@ -3,6 +3,7 @@ import { api, failed } from "./api.js";
 import { SAVE_TITLE, app, h, navItem, notice, pageHead, plural, put, showing, subtle, toast } from "./ui.js";
 
 const INTRO = "settings.json, read when the bridge starts, so restart it to apply changes. Secrets stay in .env.";
+const SEARCH_LABELS = { duckduckgo: "DuckDuckGo", tavily: "Tavily" };
 
 let settings = null;        // { data, schema, etag, restart_needed }
 let settingsError = null;   // why settings.json didn't load, shown on the Settings tab
@@ -135,6 +136,12 @@ function choices(key, node, value) {
   let options;
   if (key === "local.model") {
     options = llm.models.map((id) => ({ value: id, label: id }));
+  } else if (key === "local.web_search" && node.enum) {
+    options = node.enum.map((option) => {
+      const disabled = option === "tavily" && !settings.tavily_available;
+      const name = SEARCH_LABELS[option] || option;
+      return { value: option, label: disabled ? `${name} (requires TAVILY_API_KEY in .env)` : name, disabled };
+    });
   } else if (node.enum || node.examples) {
     options = (node.enum || node.examples).map((option) => ({ value: option, label: option }));
   } else {
@@ -149,10 +156,18 @@ function field(path, node, value) {
   const key = path.join(".");
   const title = node.title || path.at(-1);
   const options = choices(key, node, value);
+  const noteText = key === "local.model" ? llm.error
+    : key === "local.web_search" && value === "tavily" && !settings.tavily_available
+      ? "TAVILY_API_KEY is not set in .env. Using DuckDuckGo until you add it or switch to DuckDuckGo."
+    : null;
+  const note = noteText ? h("p", { class: "help warn" }, noteText) : null;
   let control;
   if (options) {
-    control = h("select", { id, onchange: (event) => setValue(path, event.target.value) },
-      options.map((option) => h("option", { value: option.value, selected: option.value === value }, option.label)));
+    control = h("select", { id, onchange: (event) => {
+      setValue(path, event.target.value);
+      if (key === "local.web_search" && note) note.hidden = event.target.value !== "tavily";
+    } }, options.map((option) => h("option", { value: option.value, selected: option.value === value,
+                                               disabled: option.disabled }, option.label)));
   } else if (node.type === "boolean") {
     control = h("div", { role: "radiogroup", "aria-labelledby": id },
       [true, false].map((choice) => h("label", {},
@@ -167,13 +182,12 @@ function field(path, node, value) {
                            oninput: (event) => setValue(path, event.target.value),
                            onchange: key === "local.base_url" ? relist : null });
   }
-  const note = key === "local.model" && llm.error;
   const message = h("p", { class: "error", hidden: true });
   const box = h("div", { class: "field" },
     h("div", { class: "field-text" },
       node.type === "boolean" ? h("span", { id }, title) : h("label", { for: id }, title),
       node.description ? h("p", { class: "help" }, node.description) : null),
-    h("div", { class: "field-control" }, control, note ? h("p", { class: "help warn" }, note) : null, message));
+    h("div", { class: "field-control" }, control, note, message));
   fields.set(key, { box, message, node });
   return box;
 }

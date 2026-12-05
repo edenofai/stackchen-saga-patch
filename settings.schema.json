@@ -26,6 +26,16 @@
           ],
           "title": "Reasoning",
           "type": "string"
+        },
+        "web_search": {
+          "default": "duckduckgo",
+          "description": "Search engine for Local mode. DuckDuckGo needs no API key; Tavily requires TAVILY_API_KEY in .env.",
+          "enum": [
+            "duckduckgo",
+            "tavily"
+          ],
+          "title": "Web search",
+          "type": "string"
         }
       },
       "required": [
