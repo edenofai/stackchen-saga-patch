@@ -54,7 +54,8 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         page = await self.client.get("/admin")
         self.assertEqual(page.status, 200)
         html = await page.text()
-        self.assertIn("<title>StackChan", html)
+        self.assertIn("<title>Stackchan Saga Console</title>", html)
+        self.assertIn('<span class="brand-name">Stackchan Saga Console</span>', html)
         # Everything the page links, and every module its scripts import, with a type the browser accepts.
         kinds = {"css": "text/css", "js": "text/javascript", "webp": "image/webp"}
         pending, seen = re.findall(r'(?:href|src)="(/admin/[^"]+)"', html) + ["/admin/banner.webp"], set()

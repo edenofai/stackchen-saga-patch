@@ -96,9 +96,8 @@ export function render() {
       h("div", { class: "home-robots", id: "robots" }, empty("StackChan", null, "Loading…")),
       h("div", { id: "bridge" }, empty("Bridge", null, "Loading…")),
       h("section", { class: "card block log-card" },
-        h("div", { class: "block-head" }, h("h2", {}, "Bridge log"), filter),
-        h("div", { class: "log", id: "log", role: "log", tabindex: "0", "aria-label": "Bridge log" }),
-        h("p", { class: "block-foot" }, `Max. ${KEEP} lines.`))));
+        h("div", { class: "block-head" }, h("h2", {}, "Gateway log"), filter),
+        h("div", { class: "log", id: "log", role: "log", tabindex: "0", "aria-label": "Gateway log" }))));
   showBlocks();
   fillLog();
   poll();
