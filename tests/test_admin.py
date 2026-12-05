@@ -5,10 +5,12 @@ import os
 import re
 import unittest
 from unittest import mock
+from urllib.parse import urlencode
 
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
+from stackchan import llm
 from stackchan.admin import Admin
 from stackchan.device import Device
 from stackchan.server import make_app
@@ -198,35 +200,25 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
             self.assertIs(body["data"]["speech"]["show_speech_bubble"], enabled)
             self.assertIs(body["restart_needed"], enabled)
 
-    async def test_lmstudio_models(self):
+    async def test_models(self):
         async def models(request):
-            return web.json_response({"data": [
-                {"id": "qwen/qwen3.6-35b-a3b:2", "type": "vlm", "state": "loaded", "capabilities": ["tool_use"]},
-                {"id": "qwen/qwen3.6-35b-a3b", "type": "vlm", "state": "not-loaded", "capabilities": ["tool_use"]},
-                {"id": "plain-llm", "type": "llm", "state": "not-loaded"},
-                {"id": "text-embedding-nomic-embed-text-v1.5", "type": "embeddings", "state": "not-loaded"}]})
+            self.assertEqual(request.headers["Authorization"], f"Bearer {llm.KEY}")
+            return web.json_response({"object": "list", "data": [
+                {"id": "qwen/qwen3.6-35b-a3b", "object": "model"}, {"id": "plain-llm", "object": "model"}]})
 
         server = web.Application()
-        server.router.add_get("/api/v0/models", models)
-        lmstudio = TestServer(server)
-        await lmstudio.start_server()
-        self.addAsyncCleanup(lmstudio.close)
-        url = str(lmstudio.make_url("")).rstrip("/")
-        for admin in (Admin(self.prompts, SettingsFile(self.settings_file), url),
-                      Admin(self.prompts, SettingsFile(self.settings_file), "http://127.0.0.1:9")):
-            client = TestClient(TestServer(make_app("robot-secret", Backend(), admin)))
-            await client.start_server()
-            self.addAsyncCleanup(client.close)
-            response = await client.get("/admin/api/models", headers={"Authorization": "Bearer robot-secret"})
-            self.assertEqual(response.status, 200)
-            body = await response.json()
-            if admin.lmstudio_url == url:  # one entry per model, embeddings left out
-                self.assertEqual(body, {"models": [
-                    {"id": "qwen/qwen3.6-35b-a3b", "loaded": True, "vision": True, "tools": True},
-                    {"id": "plain-llm", "loaded": False, "vision": False, "tools": False}]})
-            else:  # LM Studio is not running: the page explains instead of failing
-                self.assertEqual(body["models"], [])
-                self.assertIn("LM Studio is not answering at http://127.0.0.1:9", body["error"])
+        server.router.add_get("/v1/models", models)
+        upstream = TestServer(server)
+        await upstream.start_server()
+        self.addAsyncCleanup(upstream.close)
+        base_url = str(upstream.make_url("/v1"))
+        for url in (base_url, base_url + "/"):  # the base URL as typed, before it is saved
+            body = (await self.api("GET", "/admin/api/models?" + urlencode({"url": url})))[1]
+            self.assertEqual(body, {"models": ["qwen/qwen3.6-35b-a3b", "plain-llm"]})
+        for url in ("http://127.0.0.1:9/v1", str(upstream.make_url("")), "127.0.0.1:1234/v1", ""):
+            body = (await self.api("GET", "/admin/api/models?" + urlencode({"url": url})))[1]
+            self.assertEqual(body["models"], [])  # the page explains instead of failing
+            self.assertIn(f"No OpenAI-compatible server answers at {url}.", body["error"])
 
 
 class StartupLinesTest(unittest.IsolatedAsyncioTestCase):
@@ -235,9 +227,10 @@ class StartupLinesTest(unittest.IsolatedAsyncioTestCase):
             client = TestClient(TestServer(make_app("robot-secret", Backend())))
             await client.start_server()
             await client.close()
-            announce(row("Language model", "qwen", "LM Studio isn't answering", problem=True))
+            announce(row("Language model", "qwen", "No answer from http://127.0.0.1:9/v1", problem=True))
         self.assertEqual([line for line in logs.output if ":root:" in line],  # asyncio notes the server closing
-                         ["INFO:root:Mode: Test", "WARNING:root:Language model: qwen — LM Studio isn't answering"])
+                         ["INFO:root:Mode: Test",
+                          "WARNING:root:Language model: qwen — No answer from http://127.0.0.1:9/v1"])
 
     def test_terminal_colors(self):
         def line(level, color=True):

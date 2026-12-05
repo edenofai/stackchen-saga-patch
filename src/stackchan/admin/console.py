@@ -5,9 +5,9 @@ import os
 import time
 from pathlib import Path
 
-from aiohttp import ClientError, web
+from aiohttp import web
 
-from .. import lmstudio
+from .. import llm
 from ..prompts import REGISTRY
 from ..settings import Conflict, Invalid, SettingsFile, schema, settings
 from ..status import Log, row
@@ -24,10 +24,9 @@ FILES = {**{path.relative_to(WEB).as_posix(): path for path in WEB.rglob("*") if
 
 
 class Admin:
-    def __init__(self, prompts, settings_file=None, lmstudio_url=lmstudio.URL, log=None):
+    def __init__(self, prompts, settings_file=None, log=None):
         self.prompts = prompts
         self.settings_file = settings_file or SettingsFile()
-        self.lmstudio_url = lmstudio_url
         self.log = log or Log()  # main() also hands it every log record
         self.started = time.time()
         self.backend = self.robots = None
@@ -125,13 +124,13 @@ class Admin:
         return saved(lambda if_match: self.settings_file.save(body["data"], if_match), request)
 
     async def models(self, request):
-        """LM Studio's chat models, for the local model dropdown."""
-        try:
-            listed = await lmstudio.models(self.lmstudio_url, timeout=3)
-        except (ClientError, TimeoutError, ValueError, KeyError):
-            return web.json_response({"models": [], "error": f"LM Studio is not answering at {self.lmstudio_url}. "
-                                                            "Start its server, then reload this page."})
-        return web.json_response({"models": lmstudio.catalog(listed)})
+        """The models the server at ?url= lists, for the local model dropdown: the page's base URL, saved or not."""
+        url = request.query.get("url", "")
+        listed = await llm.models(url)
+        if listed is None:
+            return web.json_response({"models": [], "error": f"No OpenAI-compatible server answers at {url}. "
+                                                            "Check the base URL, or start the server."})
+        return web.json_response({"models": listed})
 
 
 async def json_body(request):

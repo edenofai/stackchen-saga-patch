@@ -14,7 +14,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from yarl import URL
 import opuslib_next as opus
 
-from stackchan import agent, lmstudio, tools, visemes
+from stackchan import agent, tools, visemes
 from stackchan.audio import FRAME_BYTES, RATE, SAMPLES
 from stackchan.camera import CAMERA
 from stackchan.local import Local
@@ -69,9 +69,8 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
         self.requests, self.replies, self.rpcs = [], [], []
 
         async def models(request):
-            return web.json_response({"data": [
-                {"id": "lmstudio/test-model-mlx", "type": "llm", "state": "loaded", "capabilities": ["tool_use"]},
-                {"id": "text-embedding-test", "type": "embeddings", "state": "not-loaded"}]})
+            return web.json_response({"object": "list", "data": [
+                {"id": "test-model", "object": "model"}, {"id": "text-embedding-test", "object": "model"}]})
 
         async def completions(request):
             self.requests.append(await request.json())
@@ -90,15 +89,15 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             return response
 
         server = web.Application()
-        server.router.add_get("/api/v0/models", models)
+        server.router.add_get("/v1/models", models)
         server.router.add_post("/v1/chat/completions", completions)
         mock_server = TestServer(server)
         await mock_server.start_server()
         self.addAsyncCleanup(mock_server.close)
         self.speech = FakeSpeech()
-        self.lmstudio = str(mock_server.make_url("")).rstrip("/")
+        self.base_url = str(mock_server.make_url("/v1"))
         self.prompts = make_prompts(self)
-        self.backend = Local(self.speech, self.prompts, "test-model", self.lmstudio, self.memory, "low")
+        self.backend = Local(self.speech, self.prompts, "test-model", self.base_url, self.memory, "low")
         self.client = TestClient(TestServer(make_app("robot-secret", self.backend)))
         await self.client.start_server()
         self.addAsyncCleanup(self.client.close)
@@ -255,7 +254,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.rpcs, [{"name": HEAD, "arguments": {"yaw": -20, "pitch": 10, "speed": 150}}])
 
             first, second = self.requests
-            self.assertEqual(first["model"], "lmstudio/test-model-mlx")  # matched from LM Studio's list
+            self.assertEqual(first["model"], "test-model")  # from the model setting
             self.assertEqual(first["reasoning_effort"], "low")  # from the reasoning setting
             self.assertEqual([t["function"]["name"] for t in first["tools"]], ["show_emotion", "end_conversation", "look"])
             system = first["messages"][0]["content"]
@@ -291,7 +290,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             device, _ = await self.connect([])
             await device.close()
             await self.client.close()  # the old bridge exits
-            restarted = Local(self.speech, self.prompts, "test-model", self.lmstudio, self.memory, "low")
+            restarted = Local(self.speech, self.prompts, "test-model", self.base_url, self.memory, "low")
             await restarted.start()
             self.addAsyncCleanup(restarted.stop)
             self.assertEqual(await restarted.wake("robot-1"), "robot-1#1")
@@ -529,19 +528,20 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
         rows = {row["label"]: row for row in await self.backend.describe()}
         self.assertEqual(rows["Mode"]["value"], "Local")
         model = rows["Language model"]
-        self.assertEqual((model["value"], model["note"], model["problem"]),
-                         ("lmstudio/test-model-mlx", "Loaded · tool use", False))
+        self.assertEqual((model["value"], model["note"], model["problem"]), ("test-model", self.base_url, False))
         self.assertEqual((rows["Web search"]["value"], rows["Web search"]["problem"]), ("Off", False))
         self.speech.ready["asr"] = 1.04
         self.assertEqual((await self.backend.describe())[2]["note"], "Loaded in 1.0s")
-        self.backend.url = "http://127.0.0.1:9"
-        self.assertEqual((await self.backend.describe())[1], model)  # LM Studio is asked at most every 10 s
+        self.backend.model = "missing"
+        self.assertEqual((await self.backend.describe())[1], model)  # the server is asked at most every 10 s
         self.backend.checked = (float("-inf"), None)
         model = (await self.backend.describe())[1]
-        self.assertTrue(model["problem"])
-        self.assertEqual(model["note"], "LM Studio isn't answering at http://127.0.0.1:9")
+        self.assertEqual((model["note"], model["problem"]), (f"{self.base_url} doesn't list it", True))
+        self.backend.url, self.backend.checked = "http://127.0.0.1:9/v1", (float("-inf"), None)
+        model = (await self.backend.describe())[1]
+        self.assertEqual((model["note"], model["problem"]), ("No answer from http://127.0.0.1:9/v1", True))
 
-    async def test_lmstudio_error_is_one_warning(self):
+    async def test_model_error_is_one_warning(self):
         async with asyncio.timeout(10):
             device, _ = await self.connect([])
             self.replies = [400]
@@ -549,8 +549,8 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
                 await self.say(device, "Hello?")
                 events, _ = await self.reply(device)
             self.assertEqual(events[-1], ("tts", "stop"))
-            self.assertEqual([line for line in logs.output if "LM Studio" in line or "Local reply" in line],
-                             ["WARNING:root:LM Studio request failed: Error code: 400 - No models loaded"])
+            self.assertEqual([line for line in logs.output if "Language model" in line or "Local reply" in line],
+                             ["WARNING:root:Language model request failed: Error code: 400 - No models loaded"])
             await device.close()
 
     async def test_abort_stops_reply(self):
@@ -661,19 +661,6 @@ class PartsTest(unittest.TestCase):
         self.assertEqual(Sentences().feed("It is 18.8°C (65°F) today. Turn 90° left. "),
                          ["It is 18.8 degrees Celsius (65 degrees Fahrenheit) today.", "Turn 90 degrees left."])
         self.assertEqual(Sentences().feed("上海今天18°C。"), ["上海今天18摄氏度。"])
-
-    def test_pick_model(self):
-        def model(id, loaded=False):
-            return {"id": id, "loaded": loaded}
-        listed = [model("qwen3.6-35b-a3b-mlx"), model("qwen/qwen3.8-27b")]
-        self.assertEqual(lmstudio.pick(listed, "qwen3.6-35b-a3b"), "qwen3.6-35b-a3b-mlx")
-        self.assertEqual(lmstudio.pick(listed, "qwen/qwen3.8-27b"), "qwen/qwen3.8-27b")
-        self.assertEqual(lmstudio.pick(listed, "missing"), "missing")
-        # A loaded second copy is used rather than loading the model again; with none loaded, the exact id wins.
-        copies = [model("qwen/qwen3.6-35b-a3b:2", loaded=True), model("qwen/qwen3.6-35b-a3b")]
-        self.assertEqual(lmstudio.pick(copies, "qwen/qwen3.6-35b-a3b"), "qwen/qwen3.6-35b-a3b:2")
-        copies[0]["loaded"] = False
-        self.assertEqual(lmstudio.pick(copies, "qwen/qwen3.6-35b-a3b"), "qwen/qwen3.6-35b-a3b")
 
     def test_kokoro_voice(self):
         self.assertEqual(kokoro_voice("Hello", "english"), "af_bella")

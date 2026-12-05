@@ -53,8 +53,12 @@ class Realtime(Section):
 
 
 class Local(Section):
-    model: str = Field(title="Model", description="An LM Studio model. Choose one with tool use, and a vision model "
-                                                  "for camera questions.")
+    base_url: str = Field("http://127.0.0.1:1234/v1", title="Base URL",
+                          description="The OpenAI-compatible API address, usually ending in /v1, such as "
+                                      "http://127.0.0.1:1234/v1 for LM Studio or http://127.0.0.1:11434/v1 for "
+                                      "Ollama. If the server needs a key, set LLM_API_KEY in .env.")
+    model: str = Field(title="Model", description="A model the server lists. Choose one with tool use, and a vision "
+                                                  "model for camera questions.")
     reasoning: Literal["none", "low", "medium", "high"] = Field(
         "low", title="Reasoning", description="How much the model thinks before it replies. Higher levels think longer.")
 
@@ -97,7 +101,7 @@ class Settings(Section):
 
     server: Server = Field(title="Server")
     realtime: Realtime = Field(title="OpenAI Realtime", description="Used without --local.")
-    local: Local = Field(title="Local agent", description="Used with --local: an LM Studio model.")
+    local: Local = Field(title="Local agent", description="Used with --local: a model on an OpenAI-compatible server.")
     speech: Speech = Field(title="Local speech", description="Used with --local: Qwen3-ASR listens, Kokoro speaks.")
     _root: Path = PrivateAttr(default_factory=Path.cwd)
 

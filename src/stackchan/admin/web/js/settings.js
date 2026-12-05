@@ -7,15 +7,33 @@ const INTRO = "settings.json, read when the bridge starts, so restart it to appl
 let settings = null;        // { data, schema, etag, restart_needed }
 let settingsError = null;   // why settings.json didn't load, shown on the Settings tab
 let draft = null;           // unsaved settings
-let lmstudio = { models: [], error: null };  // chat models LM Studio offers for local.model
-const fields = new Map();   // settings path -> { box, message } for showing errors
+let llm = { url: null, models: [], error: null };  // the model ids the server at local.base_url lists
+const fields = new Map();   // settings path -> { box, message, node } for showing errors and redrawing a field
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 export async function load() {
-  const [response, models] = await Promise.all([api("/admin/api/settings"), api("/admin/api/models")]);
-  loadSettings(response);
-  lmstudio = { models: models.data.models || [], error: models.data.error || null };
+  loadSettings(await api("/admin/api/settings"));
+  await listModels();
+}
+
+// Ask the server at the draft's base URL for its models, unless they are listed already. Returns true if it asked.
+async function listModels() {
+  const url = draft?.local?.base_url;
+  if (!url || url === llm.url) return false;
+  const { data } = await api(`/admin/api/models?${new URLSearchParams({ url })}`);
+  if (draft?.local?.base_url !== url) return false;  // the URL changed again while this server answered
+  llm = { url, models: data.models || [], error: data.error || null };
+  return true;
+}
+
+// Offer the models of the server the base URL now names, saved or not.
+async function relist() {
+  try {
+    if (!(await listModels())) return;
+  } catch (error) { failed(error); return; }
+  const entry = fields.get("local.model");
+  if (entry && showing("settings")) entry.box.replaceWith(field(["local", "model"], entry.node, draft.local.model));
 }
 
 // A settings.json that doesn't load closes only the Settings tab, so Home can still show what went wrong.
@@ -75,6 +93,7 @@ export function render() {
                     title: SAVE_TITLE }, "Save settings"))));
   renderBanner();
   updateSaveBar();
+  relist();  // after a revert or reload, the base URL may name another server
 }
 
 function children(path, node) {
@@ -110,13 +129,12 @@ function subsection(path, node) {
   return box;
 }
 
-// A dropdown's options: LM Studio's models for the local model, else the schema's enum or examples. The saved value
+// A dropdown's options: the server's models for the local model, else the schema's enum or examples. The saved value
 // stays selectable when the list lacks it, so opening the page never changes a setting.
 function choices(key, node, value) {
   let options;
   if (key === "local.model") {
-    options = lmstudio.models.map((model) => ({ value: model.id, label: [model.id,
-      model.loaded && "loaded", model.vision && "vision", model.tools ? "tool use" : "no tool use"].filter(Boolean).join(" · ") }));
+    options = llm.models.map((id) => ({ value: id, label: id }));
   } else if (node.enum || node.examples) {
     options = (node.enum || node.examples).map((option) => ({ value: option, label: option }));
   } else {
@@ -146,16 +164,17 @@ function field(path, node, value) {
                            oninput: (event) => setValue(path, event.target.value === "" ? null : Number(event.target.value)) });
   } else {
     control = h("input", { id, type: "text", value: value ?? "", spellcheck: "false", autocomplete: "off",
-                           oninput: (event) => setValue(path, event.target.value) });
+                           oninput: (event) => setValue(path, event.target.value),
+                           onchange: key === "local.base_url" ? relist : null });
   }
-  const note = key === "local.model" && lmstudio.error;
+  const note = key === "local.model" && llm.error;
   const message = h("p", { class: "error", hidden: true });
   const box = h("div", { class: "field" },
     h("div", { class: "field-text" },
       node.type === "boolean" ? h("span", { id }, title) : h("label", { for: id }, title),
       node.description ? h("p", { class: "help" }, node.description) : null),
     h("div", { class: "field-control" }, control, note ? h("p", { class: "help warn" }, note) : null, message));
-  fields.set(key, { box, message });
+  fields.set(key, { box, message, node });
   return box;
 }
 

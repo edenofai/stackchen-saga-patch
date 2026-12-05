@@ -1,4 +1,4 @@
-"""The local agent: LangChain on LM Studio, with SQLite memory and Tavily web search."""
+"""The local agent: LangChain on an OpenAI-compatible server, with SQLite memory and Tavily web search."""
 
 import json
 import logging
@@ -10,13 +10,15 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import StructuredTool
 from langchain_openai import ChatOpenAI
 
+from . import llm
+
 
 SUMMARY_AFTER, SUMMARY_KEEP = 6000, 20  # summarize past this many tokens, keeping the last messages word for word
 
 
-def chat_model(url, model, reasoning):
-    """reasoning is LM Studio's reasoning_effort: none, low, medium or high."""
-    return ChatOpenAI(model=model, base_url=f"{url}/v1", api_key="lm-studio", reasoning_effort=reasoning)
+def chat_model(base_url, model, reasoning):
+    """reasoning is the API's reasoning_effort: none, low, medium or high."""
+    return ChatOpenAI(model=model, base_url=base_url, api_key=llm.KEY, reasoning_effort=reasoning)
 
 
 def summarizer(model, prompt):

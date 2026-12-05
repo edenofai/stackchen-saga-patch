@@ -1,4 +1,4 @@
-"""Local backend: WebRTC VAD -> Qwen3-ASR -> LangChain agent on LM Studio -> Kokoro, on this Mac."""
+"""Local backend: WebRTC VAD -> Qwen3-ASR -> LangChain agent on an OpenAI-compatible server -> Kokoro."""
 
 import asyncio
 import contextlib
@@ -6,11 +6,11 @@ import logging
 import time
 
 from aiohttp import ClientError
-from langchain_core.messages import AIMessageChunk, HumanMessage
+from langchain_core.messages import AIMessageChunk, HumanMessage, SystemMessage
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from openai import APIError
 
-from . import agent, lmstudio
+from . import agent, llm
 from .battery import LEVEL_PLACEHOLDER, fill_battery_level
 from .sentences import Sentences
 from .settings import settings
@@ -23,7 +23,7 @@ STEPS = 12  # agent graph steps per reply: about five model calls with tool roun
 # The firmware sleeps once it has been idle this many seconds with no session open. A robot away this long has
 # (on battery) slept, and its next connection, from a tap or the wake word, starts a new, blank conversation.
 SLEEP = 300
-CHECK = 10  # seconds Home reuses LM Studio's answer about the model
+CHECK = 10  # seconds Home reuses the server's answer about the model
 
 
 def loaded(seconds):
@@ -35,17 +35,17 @@ class Local:
     visemes = True  # Kokoro times every phoneme, so the robot's mouth can follow the words
 
     def __init__(self, speech, prompts, model, url, memory, reasoning):
+        """url is the model server's base URL, as in http://127.0.0.1:1234/v1."""
         self.speech, self.prompts, self.model, self.url, self.memory_path = speech, prompts, model, url, memory
         self.reasoning = reasoning
         self.stack = contextlib.AsyncExitStack()
         self.search = None
-        self.checked = (float("-inf"), None)  # when Home last asked LM Studio, and the row it made
+        self.checked = (float("-inf"), None)  # when Home last asked the server, and the row it made
 
     async def start(self):
-        # The copy of the model to use. The startup lines, from describe(), say if LM Studio is down or lacks it.
-        with contextlib.suppress(ClientError, TimeoutError, ValueError, KeyError):
-            self.model = lmstudio.pick(await lmstudio.models(self.url), self.model)
         self.chat = agent.chat_model(self.url, self.model, self.reasoning)
+        # Its pooled connections belong to this event loop, so close them with it rather than at garbage collection.
+        self.stack.push_async_callback(self.chat.root_async_client.close)
         self.search = agent.tavily_search()
         self.memory = await self.stack.enter_async_context(AsyncSqliteSaver.from_conn_string(str(self.memory_path)))
         # Per robot: how many conversations it has started, and when it was last connected.
@@ -59,8 +59,8 @@ class Local:
     async def battery_speech(self, instructions, facts, level):
         instructions += (f"\nWrite {LEVEL_PLACEHOLDER} exactly once in the opening sentence in place of the whole "
                          f"battery percentage, including the unit. Example: I only have {LEVEL_PLACEHOLDER} battery left.")
-        line = await lmstudio.battery_line(self.url, self.model, self.reasoning, instructions, facts)
-        line = fill_battery_level(level, line)
+        reply = await self.chat.ainvoke([SystemMessage(instructions), HumanMessage(facts)])  # no history or tools
+        line = fill_battery_level(level, reply.text.strip())
         pcm, _ = await self.speech.synthesize(line, "english", mouth_cues=False)
         return line, pcm
 
@@ -73,20 +73,14 @@ class Local:
                 else row("Web search", "Off", "Set TAVILY_API_KEY to turn it on")]
 
     async def model_row(self):
-        """The language model and what LM Studio says about it, asked at most every CHECK seconds."""
+        """The language model and whether its server lists it, asked at most every CHECK seconds."""
         asked, cached = self.checked
         if time.monotonic() - asked < CHECK:
             return cached
-        try:
-            listed = await lmstudio.models(self.url, timeout=3)
-        except (ClientError, TimeoutError, ValueError, KeyError):
-            found = row("Language model", self.model, f"LM Studio isn't answering at {self.url}", problem=True)
-        else:
-            model = next((model for model in listed if model["id"] == self.model), None)
-            found = (row("Language model", self.model, "LM Studio doesn't list it", problem=True) if model is None
-                     else row("Language model", self.model, " · ".join(filter(None, [
-                         "Loaded" if model["loaded"] else "Not loaded yet", model["vision"] and "vision",
-                         "tool use" if model["tools"] else "no tool use"]))))
+        listed = await llm.models(self.url)
+        found = (row("Language model", self.model, f"No answer from {self.url}", problem=True) if listed is None
+                 else row("Language model", self.model, self.url) if self.model in listed
+                 else row("Language model", self.model, f"{self.url} doesn't list it", problem=True))
         self.checked = (time.monotonic(), found)
         return found
 
@@ -197,7 +191,7 @@ class Conversation:
                 logging.info("Replied: %s", " ".join(spoken))
             await self.device.stop()
         except (APIError, ClientError, ConnectionError, TimeoutError) as exc:
-            logging.warning("LM Studio request failed: %s", str(exc) or type(exc).__name__)
+            logging.warning("Language model request failed: %s", str(exc) or type(exc).__name__)
             await self.device.stop()
         except Exception:  # keep the session alive for the next turn
             logging.exception("Local reply failed")

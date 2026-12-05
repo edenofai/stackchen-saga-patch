@@ -60,6 +60,12 @@ class SettingsTest(unittest.TestCase):
         with self.assertRaises(Invalid):
             config.validate({**data, "local": {**data["local"], "reasoning": "maximum"}})
 
+    def test_base_url_defaults_to_lm_studio(self):
+        """A settings.json from before the base_url setting still loads, with LM Studio's server as before."""
+        data = json.loads((ROOT / "settings.json").read_text(encoding="utf-8"))
+        del data["local"]["base_url"]
+        self.assertEqual(config.validate(data).local.base_url, "http://127.0.0.1:1234/v1")
+
     def test_bad_files_explain_themselves(self):
         folder = temp_folder(self)
         with self.assertRaisesRegex(SettingsError, "missing"):

@@ -9,12 +9,11 @@ import sys
 def backend_for(args, parser, settings, prompts):
     if args.local:
         try:
-            from . import lmstudio
             from .local import Local
             from .speech import Speech
         except ImportError as exc:
             parser.error(f"Local mode needs its extra dependencies ({exc.name}). Run: uv sync --extra local")
-        return Local(Speech(settings.path("models")), prompts, settings.local.model, lmstudio.URL,
+        return Local(Speech(settings.path("models")), prompts, settings.local.model, settings.local.base_url,
                      settings.path("memory"), settings.local.reasoning)
 
     from .realtime import Realtime
@@ -29,7 +28,7 @@ def main():
         description="Run the StackChan voice agent server. Settings are in settings.json and prompts in prompts/; "
                     "edit both at http://<this Mac>:<port>/admin.")
     parser.add_argument("--local", action="store_true",
-                        help="run speech on this Mac (Qwen3-ASR + Kokoro) with an LM Studio model")
+                        help="run speech on this Mac (Qwen3-ASR + Kokoro) with a model on an OpenAI-compatible server")
     args = parser.parse_args()
 
     token = os.environ.get("STACKCHAN_TOKEN")
@@ -50,7 +49,7 @@ def main():
     # Warnings in yellow and errors in red, unless the output is a file or NO_COLOR is set (no-color.org).
     terminal.setFormatter(Terminal(color=sys.stderr.isatty() and not os.environ.get("NO_COLOR")))
     logging.basicConfig(level=logging.INFO, handlers=[terminal])
-    for name in ("httpx", "httpx2"):  # one line per LM Studio request otherwise
+    for name in ("httpx", "httpx2"):  # one line per model request otherwise
         logging.getLogger(name).setLevel(logging.WARNING)
     logging.getLogger("langchain_openai").setLevel(logging.WARNING)  # a note about the system proxy otherwise
     log = Log()  # the lines the console's Home page shows

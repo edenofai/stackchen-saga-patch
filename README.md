@@ -13,8 +13,8 @@ You’ll need a Mac, Python 3.13 or newer, `uv`, and native Opus. On a fresh che
 
 ```sh
 brew install uv opus ffmpeg
-git clone https://github.com/edenofai/stackchen-local.git
-cd stackchen-local
+git clone https://github.com/edenofai/stackchen-saga-patch.git
+cd stackchen-saga-patch
 cp .env.example .env
 ```
 
@@ -26,9 +26,9 @@ Run one bridge at a time. Stop the running bridge before switching modes.
 
 ### Local on Apple Silicon
 
-Qwen3-ASR listens, an LM Studio model handles the conversation, and Kokoro speaks. Audio, photos, and reasoning stay on your Mac. Add `TAVILY_API_KEY` to send web searches to Tavily.
+Qwen3-ASR listens, a model on any OpenAI-compatible server handles the conversation, and Kokoro speaks. With the server on your Mac, such as LM Studio, Ollama, or [oMLX](docs/omlx.md), audio, photos, and reasoning stay on it. Add `TAVILY_API_KEY` to send web searches to Tavily.
 
-Start LM Studio’s server at `http://127.0.0.1:1234` from its **Developer** tab. The bridge uses the model named in `settings.json` under `local.model`. To switch, pick another model under **Local agent** in the [console](#chapter-5-tune-stackchan), which lists LM Studio’s models. Choose one with tool use, and a vision model for camera questions. **Reasoning**, also under **Local agent**, sets how much the model thinks before it replies. The default, `low`, makes it call its tools when asked, such as to nod, for about 2 s more per reply. `none` replies fastest but often only says it nodded. Reasoning settings work only with a **Discover** catalog model that honors them. [LM Studio server guide](https://lmstudio.ai/docs/developer/core/server)
+Start the model server, then set **Base URL** under **Local agent** in the [console](#chapter-5-tune-stackchan) to its OpenAI-compatible address, usually ending in `/v1`. The default, `http://127.0.0.1:1234/v1`, is LM Studio’s server, started from its **Developer** tab. Ollama’s is `http://127.0.0.1:11434/v1`. **Model** then lists the server’s models. Choose one with tool use, and a vision model for camera questions. If the server needs an API key, set `LLM_API_KEY` in `.env`. **Reasoning**, also under **Local agent**, sets how much the model thinks before it replies. The default, `low`, makes it call its tools when asked, such as to nod, for about 2 s more per reply. `none` replies fastest but often only says it nodded. Reasoning settings work only with a server and model that honor them. [LM Studio server guide](https://lmstudio.ai/docs/developer/core/server)
 
 ```sh
 uv sync --locked --extra local
@@ -93,7 +93,7 @@ The bridge serves a console that shows how StackChan is doing and edits its prom
 
   ![StackChan console with the Personality editor open and the Full system prompt option under Review.](docs/screenshots/console-prompts.webp)
 
-- **Settings** edits `settings.json`, including the server address, models, the local model’s reasoning, and voices. Under **Local speech**, enable **Show speech bubble** to display each sentence on StackChan’s screen as it speaks. The bubble is off by default. Robot timings and head limits stay in the code. The bridge reads `settings.json` at startup, so restart the bridge after saving. You can also edit the file by hand. VS Code shows each setting’s description from `settings.schema.json`.
+- **Settings** edits `settings.json`, including the server address, the local model server’s base URL, models, the local model’s reasoning, and voices. Under **Local speech**, enable **Show speech bubble** to display each sentence on StackChan’s screen as it speaks. The bubble is off by default. Robot timings and head limits stay in the code. The bridge reads `settings.json` at startup, so restart the bridge after saving. You can also edit the file by hand. VS Code shows each setting’s description from `settings.schema.json`.
 
 Secrets stay in `.env`. Set `STACKCHAN_SETTINGS` to load a settings file from somewhere else. [Settings](settings.json) · [Prompts](prompts/)
 

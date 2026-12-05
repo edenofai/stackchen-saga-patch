@@ -11,7 +11,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# On-device mode: Qwen3-ASR and Kokoro on MLX, LM Studio for reasoning.
+# On-device mode: Qwen3-ASR and Kokoro on MLX, and a model on an OpenAI-compatible server for reasoning.
 local = [
     # Released from github.com/Neywa-Labs/mlx-audio (formerly Blaizzy/mlx-audio); 0.6.9 includes Qwen3-ASR.
     "mlx-audio>=0.6.9",
@@ -20,7 +20,7 @@ local = [
     "webrtcvad-wheels>=2.0.14",
     "numpy>=2.5",
     "huggingface-hub>=2.5",
-    # Agent: LangChain over LM Studio's OpenAI-compatible server, SQLite memory, and Tavily
+    # Agent: LangChain over an OpenAI-compatible server, SQLite memory, and Tavily
     # web search (free for 1,000 searches a month). Realtime mode keeps OpenAI's web search.
     "langchain>=1.5.2",
     "langchain-openai>=1.8.5",
