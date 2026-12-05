@@ -29,7 +29,8 @@ def generate():
         store.mkdir()
         env = dict(os.environ, GIT_INDEX_FILE=str(Path(tmp) / "index"), GIT_OBJECT_DIRECTORY=str(store),
                    GIT_ALTERNATE_OBJECT_DIRECTORIES=objects)
-        # Keep tracked executable bits on filesystems where Git ignores permission changes.
+        # Seed from the real index to keep tracked-but-ignored files, such as XiaoZhi's AGENTS.md, and
+        # executable bits on filesystems where Git ignores permission changes.
         tracked = git("ls-files", "--stage", "-z", "--", "firmware", VERIFIER)
         git("update-index", "-z", "--index-info", data=tracked, env=env)
         git("add", "-A", "--", "firmware", VERIFIER, env=env)
@@ -38,12 +39,9 @@ def generate():
             oid = git("hash-object", "-w", "--stdin", data=data, env=env).decode().strip()
             git("update-index", "--add", "--cacheinfo", "100644", oid, path, env=env)
 
-        diff = (
-            "-c", "diff.suppressBlankEmpty=false", "diff", "--cached", "--binary", "--full-index",
-            "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv", "--diff-algorithm=myers",
-            "--indent-heuristic", "--unified=3", "--inter-hunk-context=0", "-O", os.devnull,
-            "--src-prefix=a/", "--dst-prefix=b/",
-        )
+        # Unlike git diff, diff-index ignores most diff preferences in the user's config. Pin the two it reads.
+        diff = ("-c", "diff.suppressBlankEmpty=false", "diff-index", "--cached", "--binary", "--full-index",
+                "--indent-heuristic")
         nested = git(*diff, f"--relative={VENDOR}", XIAOZHI, "--", VENDOR, env=env)
         put("firmware/patches/xiaozhi-esp32.patch", nested)
 
@@ -56,10 +54,11 @@ def generate():
         put(manifest, (json.dumps(repos, indent=4) + "\n").encode())
         ignore = "firmware/.gitignore"
         put(ignore, git("show", f":{ignore}", env=env).rstrip(b"\n") + b"\n\nxiaozhi-esp32/\n")
-        git("restore", f"--source={STACKCHAN}", "--staged", "--", "firmware/patches/.gitattributes", env=env)
         # The local import commit also contains the bridge and its verifier. Upstream has only its own files.
         stock_tree = git("mktree", data=git("ls-tree", STACKCHAN, "firmware", env=env), env=env).decode().strip()
-        return git(*diff, stock_tree, "--", "firmware", f":(exclude){VENDOR}", VERIFIER, env=env)
+        # Vendoring removed stock's firmware/patches/.gitattributes; the release must not delete it.
+        return git(*diff, stock_tree, "--", "firmware", f":(exclude){VENDOR}",
+                   ":(exclude)firmware/patches/.gitattributes", VERIFIER, env=env)
 
 
 if __name__ == "__main__":
