@@ -24,9 +24,11 @@ FILES = {**{path.relative_to(WEB).as_posix(): path for path in WEB.rglob("*") if
 
 
 class Admin:
-    def __init__(self, prompts, settings_file=None, log=None):
+    def __init__(self, prompts, settings_file=None, log=None, running=None):
+        """running: the settings the bridge runs with, which a save updates."""
         self.prompts = prompts
         self.settings_file = settings_file or SettingsFile()
+        self.running = running or settings
         self.log = log or Log()  # main() also hands it every log record
         self.started = time.time()
         self.backend = self.robots = None
@@ -77,7 +79,7 @@ class Admin:
             data, _ = self.settings_file.read()
         except (OSError, ValueError):
             return [row("settings.json", "Unreadable", "Fix it before the bridge next starts", problem=True)]
-        if data != settings.model_dump(mode="json"):
+        if data != self.running.model_dump(mode="json"):
             return [row("settings.json", "Changed since the bridge started", "Restart the bridge to apply it",
                         problem=True)]
         return []
@@ -112,7 +114,8 @@ class Admin:
             data, tag = self.settings_file.read()
         except (OSError, ValueError) as exc:
             return problem(500, f"Can't read settings.json ({exc}). Fix the file, then try again.")
-        running = settings.model_dump(mode="json")
+        # After a save only the settings that wait for a restart can differ, unless the file was edited by hand.
+        running = self.running.model_dump(mode="json")
         return web.json_response({"data": data, "schema": schema(), "restart_needed": data != running,
                                   "tavily_available": bool(os.environ.get("TAVILY_API_KEY"))},
                                  headers={"ETag": tag})
@@ -136,7 +139,9 @@ class Admin:
                 errors.append({"path": "local.web_search", "message": "Set TAVILY_API_KEY in .env to use Tavily"})
             if errors:
                 raise Invalid(errors)
-            return self.settings_file.save(body["data"], if_match)
+            tag = self.settings_file.save(body["data"], if_match)
+            self.running.apply(validated)
+            return tag
 
         return saved(save, request)
 

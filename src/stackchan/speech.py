@@ -14,8 +14,7 @@ from .settings import settings
 from .vad import RATE as MIC_RATE
 
 
-ASR, TTS = settings.speech.asr, settings.speech.tts
-VOICES = settings.speech.voices.model_dump()  # language name -> Kokoro voice
+ASR, TTS = settings.speech.asr, settings.speech.tts  # loaded once, so a change waits for a restart
 
 
 def local_model(repo, root):
@@ -30,7 +29,8 @@ def local_model(repo, root):
 
 def kokoro_voice(text, language):
     """Pick the voice, and with it Kokoro's G2P, from the reply text, else the language the user spoke, else English."""
-    return VOICES["mandarin"] if HAN.search(text) else VOICES.get(language, VOICES["english"])
+    voices = settings.speech.voices.model_dump()  # language name -> Kokoro voice, as saved now
+    return voices["mandarin"] if HAN.search(text) else voices.get(language, voices["english"])
 
 
 def loudness(audio):

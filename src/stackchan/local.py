@@ -35,20 +35,22 @@ class Local:
     mic_rate = RATE  # the endpointer's rate, which Qwen3-ASR also expects
     visemes = True  # Kokoro times every phoneme, so the robot's mouth can follow the words
 
-    def __init__(self, speech, prompts, model, url, memory, reasoning, web_search="duckduckgo"):
-        """url is the model server's base URL, as in http://127.0.0.1:1234/v1."""
-        self.speech, self.prompts, self.model, self.url, self.memory_path = speech, prompts, model, url, memory
-        self.reasoning, self.web_search = reasoning, web_search
+    def __init__(self, speech, prompts, memory):
+        """The model, its server and the web search come from settings.local as it is when each is used."""
+        self.speech, self.prompts, self.memory_path = speech, prompts, memory
         self.stack = contextlib.AsyncExitStack()
-        self.search = None
-        self.search_provider = web_search
-        self.checked = (float("-inf"), None)  # when Home last asked the server, and the row it made
+        self.search_for = None  # the web_search setting self.search was made for
+        self.checked = (float("-inf"), None, None)  # when Home last asked the server, about which model, and the row
+
+    def web_search(self):
+        """The web search settings.local names now, made again once it changes."""
+        if settings.local.web_search != self.search_for:
+            self.search_for = settings.local.web_search
+            self.search, self.search_provider = agent.web_search(self.search_for)
+        return self.search
 
     async def start(self):
-        self.chat = agent.chat_model(self.url, self.model, self.reasoning)
-        # Its pooled connections belong to this event loop, so close them with it rather than at garbage collection.
-        self.stack.push_async_callback(self.chat.root_async_client.close)
-        self.search, self.search_provider = agent.web_search(self.web_search)
+        self.web_search()  # the startup lines say if Tavily lacks its key
         self.memory = await self.stack.enter_async_context(AsyncSqliteSaver.from_conn_string(str(self.memory_path)))
         # Per robot: how many conversations it has started, and when it was last connected.
         await self.memory.conn.execute(
@@ -61,37 +63,43 @@ class Local:
     async def battery_speech(self, instructions, facts, level):
         instructions += (f"\nWrite {LEVEL_PLACEHOLDER} exactly once in the opening sentence in place of the whole "
                          f"battery percentage, including the unit. Example: I only have {LEVEL_PLACEHOLDER} battery left.")
-        reply = await self.chat.ainvoke([SystemMessage(instructions), HumanMessage(facts)])  # no history or tools
+        async with agent.chat_model(settings.local) as chat:
+            reply = await chat.ainvoke([SystemMessage(instructions), HumanMessage(facts)])  # no history or tools
         line = fill_battery_level(level, reply.text.strip())
         pcm, _ = await self.speech.synthesize(line, "english", mouth_cues=False)
         return line, pcm
 
     async def describe(self):
         """The rows Home shows about this backend."""
+        self.web_search()
+        wanted = self.search_for
         return [row("Mode", "Local"), await self.model_row(),
                 row("Speech recognition", settings.speech.asr.rsplit("/", 1)[-1], loaded(self.speech.ready.get("asr"))),
                 row("Speech synthesis", settings.speech.tts.rsplit("/", 1)[-1], loaded(self.speech.ready.get("tts"))),
                 row("Web search", SEARCH_LABELS[self.search_provider],
-                    "TAVILY_API_KEY is not set in .env" if self.search_provider != self.web_search else None,
-                    problem=self.search_provider != self.web_search)]
+                    "TAVILY_API_KEY is not set in .env" if self.search_provider != wanted else None,
+                    problem=self.search_provider != wanted)]
 
     async def model_row(self):
         """The language model and whether its server lists it, asked at most every CHECK seconds."""
-        asked, cached = self.checked
-        if time.monotonic() - asked < CHECK:
+        url, model = about = settings.local.base_url, settings.local.model
+        asked, asked_about, cached = self.checked
+        if asked_about == about and time.monotonic() - asked < CHECK:
             return cached
-        listed = await llm.models(self.url)
-        found = (row("Language model", self.model, f"No answer from {self.url}", problem=True) if listed is None
-                 else row("Language model", self.model, self.url) if self.model in listed
-                 else row("Language model", self.model, f"{self.url} doesn't list it", problem=True))
-        self.checked = (time.monotonic(), found)
+        listed = await llm.models(url)
+        found = (row("Language model", model, f"No answer from {url}", problem=True) if listed is None
+                 else row("Language model", model, url) if model in listed
+                 else row("Language model", model, f"{url} doesn't list it", problem=True))
+        self.checked = (time.monotonic(), about, found)
         return found
 
     async def session(self, device):
-        logging.info("Device %s connected to local speech with %s", device.id, self.model)
+        local = settings.local  # saved since the last conversation, it applies from this one
+        logging.info("Device %s connected to local speech with %s", device.id, local.model)
         thread = await self.wake(device.id)
         try:
-            await Conversation(self, device, thread).run()
+            async with agent.chat_model(local) as chat:
+                await Conversation(self, device, thread, chat).run()
         finally:
             await self.leave(device.id)
 
@@ -117,13 +125,13 @@ class Local:
 
 
 class Conversation:
-    def __init__(self, backend, device, thread):
-        self.backend, self.device = backend, device
+    def __init__(self, backend, device, thread, chat):
+        self.backend, self.device, self.chat = backend, device, chat
         backend.prompts.reload()  # prompts edited since the last conversation apply from this one
-        self.toolbox = Toolbox(device, backend.prompts, backend.search)
+        self.toolbox = Toolbox(device, backend.prompts, backend.web_search())
         self.photo = agent.Photo()
         self.system = self.toolbox.instructions(spoken=True)
-        self.summary = agent.summarizer(backend.chat, backend.prompts["local/memory-summary"])
+        self.summary = agent.summarizer(self.chat, backend.prompts["local/memory-summary"])
         # A conversation lasts until the robot sleeps, so it survives reconnects and bridge restarts. One message's
         # tool calls run together, though movements and the photo take turns, in order, in the Toolbox.
         self.config = {"configurable": {"thread_id": thread}, "recursion_limit": STEPS}
@@ -132,8 +140,7 @@ class Conversation:
         device.turn_busy = lambda: self.reply is not None or bool(self.vad.speech)
 
     def agent(self):
-        backend = self.backend
-        return agent.build(backend.chat, self.toolbox, self.photo, self.system, backend.memory, self.summary)
+        return agent.build(self.chat, self.toolbox, self.photo, self.system, self.backend.memory, self.summary)
 
     async def run(self):
         discovery = asyncio.create_task(self.device.discover())

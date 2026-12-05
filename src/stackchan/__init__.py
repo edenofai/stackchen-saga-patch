@@ -13,14 +13,13 @@ def backend_for(args, parser, settings, prompts):
             from .speech import Speech
         except ImportError as exc:
             parser.error(f"Local mode needs its extra dependencies ({exc.name}). Run: uv sync --extra local")
-        return Local(Speech(settings.path("models")), prompts, settings.local.model, settings.local.base_url,
-                     settings.path("memory"), settings.local.reasoning, settings.local.web_search)
+        return Local(Speech(settings.path("models")), prompts, settings.path("memory"))
 
     from .realtime import Realtime
     key = os.environ.get("OPENAI_API_KEY")
     if not key:
         parser.error("Set OPENAI_API_KEY, or pass --local to run on this Mac. See README.md.")
-    return Realtime(key, settings.realtime.model, prompts)
+    return Realtime(key, prompts)
 
 
 def main():

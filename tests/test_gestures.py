@@ -147,7 +147,7 @@ class GestureTest(unittest.IsolatedAsyncioTestCase):
         self.device.send = self.device.stop = AsyncMock()
         self.toolbox.search = lookup
         api = SimpleNamespace(send_json=AsyncMock())
-        conversation = Conversation(self.device, api, self.toolbox)
+        conversation = Conversation(self.device, api, self.toolbox, "marin")
         conversation.response_id = "reply"
         conversation.reply_in_flight = True
         calls = [{"call_id": "one", "name": "shake_head", "arguments": "{}"},
@@ -203,7 +203,7 @@ class GestureTest(unittest.IsolatedAsyncioTestCase):
         self.device.read.side_effect = gesture
         self.device.send = AsyncMock()
         api = SimpleNamespace(send_json=AsyncMock())
-        conversation = Conversation(self.device, api, self.toolbox)
+        conversation = Conversation(self.device, api, self.toolbox, "marin")
         calls = [{"call_id": "nod", "name": "nod", "arguments": "{}"},
                  {"call_id": "face", "name": "show_emotion", "arguments": '{"emotion": "happy"}'}]
         async with asyncio.timeout(2):

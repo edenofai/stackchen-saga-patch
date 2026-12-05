@@ -93,7 +93,7 @@ The bridge serves a console that shows how StackChan is doing and edits its prom
 
   ![StackChan console with the Personality editor open and the Full system prompt option under Review.](docs/screenshots/console-prompts.webp)
 
-- **Settings** edits `settings.json`, including the server address, the local model server’s base URL, models, voices, and under **Local agent**, reasoning and **Web search** (DuckDuckGo by default; Tavily requires `TAVILY_API_KEY` in `.env` and is disabled without it). Under **Local speech**, enable **Show speech bubble** to display each sentence on StackChan’s screen as it speaks. The bubble is off by default. Robot timings and head limits stay in the code. The bridge reads `settings.json` at startup, so restart the bridge after saving. You can also edit the file by hand. VS Code shows each setting’s description from `settings.schema.json`.
+- **Settings** edits `settings.json`, including the server address, the local model server’s base URL, models, voices, and under **Local agent**, reasoning and **Web search** (DuckDuckGo by default; Tavily requires `TAVILY_API_KEY` in `.env` and is disabled without it). Under **Local speech**, enable **Show speech bubble** to display each sentence on StackChan’s screen as it speaks. The bubble is off by default. Robot timings and head limits stay in the code. Saved settings apply from StackChan’s next conversation. The server address and the speech models apply when the bridge restarts. You can also edit the file by hand, and restart the bridge to apply it. VS Code shows each setting’s description from `settings.schema.json`.
 
 Secrets stay in `.env`. Set `STACKCHAN_SETTINGS` to load a settings file from somewhere else. [Settings](settings.json) · [Prompts](prompts/)
 

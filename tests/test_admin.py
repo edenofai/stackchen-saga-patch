@@ -42,8 +42,9 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         self.prompts = make_prompts(self)
         self.settings_file = copy_settings(self)
         self.log = Log()
+        self.running = settings.model_copy(deep=True)  # a save updates it, so each test gets its own
         self.client = TestClient(TestServer(make_app("robot-secret", Backend(), Admin(
-            self.prompts, SettingsFile(self.settings_file), log=self.log))))
+            self.prompts, SettingsFile(self.settings_file), log=self.log, running=self.running))))
         await self.client.start_server()
         self.addAsyncCleanup(self.client.close)
 
@@ -183,12 +184,14 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         saved = json.loads(self.settings_file.read_text(encoding="utf-8"))
         self.assertEqual(saved["$schema"], "./settings.schema.json")
         self.assertEqual((saved["server"]["port"], saved["realtime"]["voice"]), (12801, "cedar"))
+        # The voice applies from the next conversation; the port waits for a restart.
+        self.assertEqual((self.running.realtime.voice, self.running.server.port), ("cedar", settings.server.port))
         _, body, _ = await self.api("GET", "/admin/api/settings")
-        self.assertTrue(body["restart_needed"])  # the running bridge still has the old values
+        self.assertTrue(body["restart_needed"])
         self.assertEqual((await self.api("PUT", "/admin/api/settings", {"data": data}, etag))[0], 412)
 
     async def test_speech_bubble_in_older_settings(self):
-        self.enterContext(mock.patch.object(settings.speech, "show_speech_bubble", False))
+        self.running.speech.show_speech_bubble = False
         data = json.loads(self.settings_file.read_text(encoding="utf-8"))
         data["speech"].pop("show_speech_bubble", None)
         self.settings_file.write_text(json.dumps(data), encoding="utf-8")
@@ -201,7 +204,8 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.api("PUT", path, {"data": body["data"]}, tag))[0], 200)
             _, body, tag = await self.api("GET", path)
             self.assertIs(body["data"]["speech"]["show_speech_bubble"], enabled)
-            self.assertIs(body["restart_needed"], enabled)
+            self.assertIs(self.running.speech.show_speech_bubble, enabled)  # applied without a restart
+            self.assertFalse(body["restart_needed"])
 
     async def test_web_search_setting_requires_tavily_key(self):
         path = "/admin/api/settings"

@@ -57,8 +57,7 @@ class Local(Section):
                           description="The OpenAI-compatible API address, usually ending in /v1, such as "
                                       "http://127.0.0.1:1234/v1 for LM Studio or http://127.0.0.1:11434/v1 for "
                                       "Ollama. If the server needs a key, set LLM_API_KEY in .env.")
-    model: str = Field(title="Model", description="A model the server lists. Choose one with tool use, and a vision "
-                                                  "model for camera questions.")
+    model: str = Field(title="Model")
     reasoning: Literal["none", "low", "medium", "high"] = Field(
         "low", title="Reasoning", description="How much the model thinks before it replies. Higher levels think longer.")
     web_search: Literal["duckduckgo", "tavily"] = Field(
@@ -87,8 +86,9 @@ class Voices(Section):
 class Speech(Section):
     asr: str = Field(title="Speech recognition (STT)", examples=ASR_MODELS,
                      description="Qwen3-ASR for MLX. 1.7B hears more accurately than 0.6B but takes longer. A new "
-                                 "model downloads into models/ when the bridge starts.")
-    tts: str = Field(title="Speech synthesis (TTS)", description="Kokoro for MLX.", examples=TTS_MODELS)
+                                 "model loads when the bridge restarts, downloading into models/ the first time.")
+    tts: str = Field(title="Speech synthesis (TTS)", description="Kokoro for MLX. A new model loads when the bridge "
+                                                                 "restarts.", examples=TTS_MODELS)
     show_speech_bubble: bool = Field(False, strict=True, title="Show speech bubble",
                                      description="Display sentences on the screen as Stackchan speaks.")
     voices: Voices = Field(title="Voice by language",
@@ -102,7 +102,7 @@ class Settings(Section):
                               json_schema_extra=lambda schema: schema["properties"].update(
                                   {"$schema": {"type": "string"}}))
 
-    server: Server = Field(title="Server")
+    server: Server = Field(title="Server", description="Applies when the bridge restarts.")
     realtime: Realtime = Field(title="OpenAI Realtime", description="Used without --local.")
     local: Local = Field(title="Local agent", description="Used with --local: a model on an OpenAI-compatible server.")
     speech: Speech = Field(title="Local speech", description="Used with --local: Qwen3-ASR listens, Kokoro speaks.")
@@ -111,6 +111,12 @@ class Settings(Section):
     def path(self, name):
         """prompts, models or memory, in the folder of settings.json."""
         return self._root / PATHS[name]
+
+    def apply(self, new):
+        """Run with new, a saved edit. Each setting is read where it is used, so it applies from its next use: the
+        next sentence or conversation. The server and the speech models keep their values until a restart."""
+        self.realtime, self.local = new.realtime, new.local
+        self.speech = new.speech.model_copy(update={"asr": self.speech.asr, "tts": self.speech.tts})
 
 
 class SettingsError(Exception):

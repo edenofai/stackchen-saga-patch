@@ -67,8 +67,10 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
         os.environ.pop("TAVILY_API_KEY", None)
         self.memory = Path(self.enterContext(tempfile.TemporaryDirectory())) / "memory.sqlite"
         self.requests, self.replies, self.rpcs = [], [], []
+        self.model_lists = 0  # how often the bridge asked for the model list
 
         async def models(request):
+            self.model_lists += 1
             return web.json_response({"object": "list", "data": [
                 {"id": "test-model", "object": "model"}, {"id": "text-embedding-test", "object": "model"}]})
 
@@ -96,11 +98,17 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(mock_server.close)
         self.speech = FakeSpeech()
         self.base_url = str(mock_server.make_url("/v1"))
+        self.enterContext(self.saved(base_url=self.base_url, model="test-model", reasoning="low",
+                                     web_search="duckduckgo"))
         self.prompts = make_prompts(self)
-        self.backend = Local(self.speech, self.prompts, "test-model", self.base_url, self.memory, "low")
+        self.backend = Local(self.speech, self.prompts, self.memory)
         self.client = TestClient(TestServer(make_app("robot-secret", self.backend)))
         await self.client.start_server()
         self.addAsyncCleanup(self.client.close)
+
+    def saved(self, **changes):
+        """settings.local as the console's save leaves it, while the bridge runs."""
+        return mock.patch.object(settings, "local", settings.local.model_copy(update=changes))
 
     async def test_battery_reminder_without_voice_session(self):
         headers = {"Device-Id": "robot-1", "Authorization": "Bearer robot-secret"}
@@ -291,7 +299,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             device, _ = await self.connect([])
             await device.close()
             await self.client.close()  # the old bridge exits
-            restarted = Local(self.speech, self.prompts, "test-model", self.base_url, self.memory, "low")
+            restarted = Local(self.speech, self.prompts, self.memory)
             await restarted.start()
             self.addAsyncCleanup(restarted.stop)
             self.assertEqual(await restarted.wake("robot-1"), "robot-1#1")
@@ -531,31 +539,42 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
         model = rows["Language model"]
         self.assertEqual((model["value"], model["note"], model["problem"]), ("test-model", self.base_url, False))
         self.assertEqual((rows["Web search"]["value"], rows["Web search"]["problem"]), ("DuckDuckGo", False))
-        tavily_fallback = Local(self.speech, self.prompts, "test-model", self.base_url, self.memory, "low", "tavily")
-        with self.assertLogs(level="WARNING"):
-            await tavily_fallback.start()
-        self.addAsyncCleanup(tavily_fallback.stop)
-        fallback_row = {r["label"]: r for r in await tavily_fallback.describe()}["Web search"]
-        self.assertEqual((fallback_row["value"], fallback_row["problem"]), ("DuckDuckGo", True))
-        self.assertIn("TAVILY_API_KEY", fallback_row["note"])
-        self.assertIsNotNone(tavily_fallback.search)
-        with mock.patch.dict(os.environ, {"TAVILY_API_KEY": "tvly-test"}):
-            tavily_on = Local(self.speech, self.prompts, "test-model", self.base_url, self.memory, "low", "tavily")
-            await tavily_on.start()
-            self.addAsyncCleanup(tavily_on.stop)
-            on_row = {r["label"]: r for r in await tavily_on.describe()}["Web search"]
-            self.assertEqual((on_row["value"], on_row["problem"]), ("Tavily", False))
-            self.assertIsNotNone(tavily_on.search)
+        with self.saved(web_search="tavily"):  # saved while the bridge runs, without TAVILY_API_KEY
+            with self.assertLogs(level="WARNING"):
+                fallback_row = {r["label"]: r for r in await self.backend.describe()}["Web search"]
+            self.assertEqual((fallback_row["value"], fallback_row["problem"]), ("DuckDuckGo", True))
+            self.assertIn("TAVILY_API_KEY", fallback_row["note"])
+            self.assertIsNotNone(self.backend.search)
+            with mock.patch.dict(os.environ, {"TAVILY_API_KEY": "tvly-test"}):
+                tavily_on = Local(self.speech, self.prompts, self.memory)
+                await tavily_on.start()
+                self.addAsyncCleanup(tavily_on.stop)
+                on_row = {r["label"]: r for r in await tavily_on.describe()}["Web search"]
+                self.assertEqual((on_row["value"], on_row["problem"]), ("Tavily", False))
+                self.assertIsNotNone(tavily_on.search)
         self.speech.ready["asr"] = 1.04
         self.assertEqual((await self.backend.describe())[2]["note"], "Loaded in 1.0s")
-        self.backend.model = "missing"
-        self.assertEqual((await self.backend.describe())[1], model)  # the server is asked at most every 10 s
-        self.backend.checked = (float("-inf"), None)
-        model = (await self.backend.describe())[1]
+        asked = self.model_lists
+        self.assertEqual((await self.backend.describe())[1], model)
+        self.assertEqual(self.model_lists, asked)  # the server is asked at most every 10 s, unless the model changes
+        with self.saved(model="missing"):
+            model = (await self.backend.describe())[1]
         self.assertEqual((model["note"], model["problem"]), (f"{self.base_url} doesn't list it", True))
-        self.backend.url, self.backend.checked = "http://127.0.0.1:9/v1", (float("-inf"), None)
-        model = (await self.backend.describe())[1]
+        with self.saved(base_url="http://127.0.0.1:9/v1"):
+            model = (await self.backend.describe())[1]
         self.assertEqual((model["note"], model["problem"]), ("No answer from http://127.0.0.1:9/v1", True))
+
+    async def test_saved_model_applies_from_the_next_conversation(self):
+        async with asyncio.timeout(10):
+            for model, reasoning in (("test-model", "low"), ("other-model", "none")):
+                with self.saved(model=model, reasoning=reasoning):
+                    device, _ = await self.connect([])
+                    self.replies = [sse({"content": "Hi."})]
+                    await self.say(device, "Hello?")
+                    await self.reply(device)
+                    await device.close()
+                self.assertEqual((self.requests[-1]["model"], self.requests[-1]["reasoning_effort"]),
+                                 (model, reasoning))
 
     async def test_model_error_is_one_warning(self):
         async with asyncio.timeout(10):

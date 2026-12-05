@@ -1,5 +1,6 @@
 """The local agent: LangChain on an OpenAI-compatible server, with SQLite memory and DuckDuckGo or Tavily web search."""
 
+import contextlib
 import json
 import logging
 import os
@@ -17,9 +18,15 @@ from . import llm
 SUMMARY_AFTER, SUMMARY_KEEP = 6000, 20  # summarize past this many tokens, keeping the last messages word for word
 
 
-def chat_model(base_url, model, reasoning):
-    """reasoning is the API's reasoning_effort: none, low, medium or high."""
-    return ChatOpenAI(model=model, base_url=base_url, api_key=llm.KEY, reasoning_effort=reasoning)
+@contextlib.asynccontextmanager
+async def chat_model(local):
+    """A chat model as settings.local names it. Its pooled connections belong to this event loop, so they close
+    on leaving the block rather than at garbage collection."""
+    chat = ChatOpenAI(model=local.model, base_url=local.base_url, api_key=llm.KEY, reasoning_effort=local.reasoning)
+    try:
+        yield chat
+    finally:
+        await chat.root_async_client.close()
 
 
 def summarizer(model, prompt):

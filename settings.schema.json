@@ -11,7 +11,6 @@
           "type": "string"
         },
         "model": {
-          "description": "A model the server lists. Choose one with tool use, and a vision model for camera questions.",
           "title": "Model",
           "type": "string"
         },
@@ -109,7 +108,7 @@
       "additionalProperties": false,
       "properties": {
         "asr": {
-          "description": "Qwen3-ASR for MLX. 1.7B hears more accurately than 0.6B but takes longer. A new model downloads into models/ when the bridge starts.",
+          "description": "Qwen3-ASR for MLX. 1.7B hears more accurately than 0.6B but takes longer. A new model loads when the bridge restarts, downloading into models/ the first time.",
           "examples": [
             "mlx-community/Qwen3-ASR-0.6B-8bit",
             "mlx-community/Qwen3-ASR-1.7B-8bit"
@@ -118,7 +117,7 @@
           "type": "string"
         },
         "tts": {
-          "description": "Kokoro for MLX.",
+          "description": "Kokoro for MLX. A new model loads when the bridge restarts.",
           "examples": [
             "mlx-community/Kokoro-82M-bf16"
           ],
@@ -248,7 +247,8 @@
   "description": "StackChan bridge settings. Secrets stay in .env.",
   "properties": {
     "server": {
-      "$ref": "#/$defs/Server"
+      "$ref": "#/$defs/Server",
+      "description": "Applies when the bridge restarts."
     },
     "realtime": {
       "$ref": "#/$defs/Realtime",

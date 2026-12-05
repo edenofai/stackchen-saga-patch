@@ -14,8 +14,9 @@ from stackchan.audio import Audio, FRAME_BYTES, FRAME_MS, RATE, SAMPLES
 from stackchan.battery import correct_reading
 from stackchan.camera import CAMERA
 from stackchan.device import Device
-from stackchan.realtime import MODEL, Conversation, Realtime
+from stackchan.realtime import Conversation, Realtime
 from stackchan.server import make_app
+from stackchan.settings import settings
 from stackchan.tools import CAMERA_INSTRUCTIONS, GOODBYE_INSTRUCTIONS, HEAD, NATIVE_GESTURES, SEARCH_INSTRUCTIONS
 from support import make_prompts
 
@@ -27,7 +28,7 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
 
         async def openai(request):
             self.assertEqual(request.headers["Authorization"], "Bearer test-key")
-            self.assertEqual(request.query["model"], MODEL)
+            self.assertEqual(request.query["model"], settings.realtime.model)  # as saved when the request starts
             socket = web.WebSocketResponse()
             await socket.prepare(request)
             await self.connected.put(socket)
@@ -59,7 +60,7 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
         await mock.start_server()
         self.addAsyncCleanup(mock.close)
         self.prompts = make_prompts(self)
-        backend = Realtime("test-key", MODEL, self.prompts, str(mock.make_url("/v1/realtime").with_scheme("ws")),
+        backend = Realtime("test-key", self.prompts, str(mock.make_url("/v1/realtime").with_scheme("ws")),
                            str(mock.make_url("/v1/responses")))
         bridge = make_app("robot-secret", backend)
         self.client = TestClient(TestServer(bridge))
@@ -89,6 +90,11 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             expected_instructions="Say twenty percent. Example: twenty percent left.")
         self.assertEqual(response.status, 200)
         self.assertIn(b"OpusHead", await response.read())
+
+    async def test_saved_model_applies_without_a_restart(self):
+        with mock.patch.object(settings, "realtime", settings.realtime.model_copy(update={"model": "gpt-realtime-2"})):
+            response = await self.recorded_battery_reminder(20, "I have twenty percent battery left.")
+        self.assertEqual(response.status, 200)  # the mock refuses any other model
 
     async def test_realtime_rejects_wrong_or_missing_reading(self):
         for transcript in ("I have twenty percent battery left. Plug me in.", None):
@@ -378,7 +384,7 @@ class TurnTest(unittest.IsolatedAsyncioTestCase):
         api = mock.MagicMock()
         api.send_json = mock.AsyncMock()
         self.device = Device(None, {"version": 3}, "http://bridge/vision")
-        self.conversation = Conversation(self.device, api, mock.Mock())
+        self.conversation = Conversation(self.device, api, mock.Mock(), "marin")
         self.api = api
 
     async def send(self, kind, **fields):

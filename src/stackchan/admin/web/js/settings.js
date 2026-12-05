@@ -2,7 +2,8 @@
 import { api, failed } from "./api.js";
 import { SAVE_TITLE, app, h, navItem, notice, pageHead, plural, put, showing, subtle, toast } from "./ui.js";
 
-const INTRO = "settings.json, read when the bridge starts, so restart it to apply changes. Secrets stay in .env.";
+const INTRO = "settings.json. Saved changes apply from StackChan’s next conversation; the server and speech models "
+  + "apply when the bridge restarts. Secrets stay in .env.";
 const SEARCH_LABELS = { duckduckgo: "DuckDuckGo", tavily: "Tavily" };
 
 let settings = null;        // { data, schema, etag, restart_needed }
@@ -192,7 +193,8 @@ function field(path, node, value) {
   return box;
 }
 
-function updateSaveBar() {
+// justSaved: say when the saved settings apply, until the next edit redraws the bar.
+function updateSaveBar(justSaved = false) {
   const status = document.getElementById("save-state");
   if (!status) return;
   const changed = dirty();
@@ -201,7 +203,7 @@ function updateSaveBar() {
     button.classList.toggle("dirty", !same(draft[key], settings.data[key]));
   }
   status.textContent = changed ? "Unsaved changes" : settings.restart_needed ? "Saved · restart the bridge to apply"
-    : "No unsaved changes";
+    : justSaved ? "Saved · StackChan uses it from the next conversation" : "No unsaved changes";
   status.classList.toggle("dirty", changed);
   document.getElementById("settings-save").disabled = !changed;
   document.getElementById("settings-revert").disabled = !changed;
@@ -271,7 +273,7 @@ export async function save({ overwrite = false } = {}) {
       if (!same(edited, sent)) draft = edited;  // keep edits made while saving
       clearErrors();
       renderBanner();
-      updateSaveBar();  // the bar says "Saved · restart the bridge to apply"
+      updateSaveBar(true);
     } else if (result.status === 400) {
       showErrors(result.data.errors || [{ path: "", message: result.data.error }]);
     } else if (result.status === 412) {
