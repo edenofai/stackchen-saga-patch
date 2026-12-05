@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import unittest
 from unittest import mock
 
@@ -52,11 +53,22 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
     async def test_page_is_open_but_the_api_needs_the_token(self):
         page = await self.client.get("/admin")
         self.assertEqual(page.status, 200)
-        self.assertIn("<title>StackChan", await page.text())
-        for path, kind in [("/admin/style.css", "text/css"), ("/admin/app.js", "text/javascript"),
-                           ("/admin/banner.webp", "image/webp")]:
+        html = await page.text()
+        self.assertIn("<title>StackChan", html)
+        # Everything the page links, and every module its scripts import, with a type the browser accepts.
+        kinds = {"css": "text/css", "js": "text/javascript", "webp": "image/webp"}
+        pending, seen = re.findall(r'(?:href|src)="(/admin/[^"]+)"', html) + ["/admin/banner.webp"], set()
+        while pending:
+            path = pending.pop()
+            if path in seen:
+                continue
+            seen.add(path)
             asset = await self.client.get(path)
-            self.assertEqual((asset.status, asset.content_type), (200, kind), path)
+            self.assertEqual((asset.status, asset.content_type), (200, kinds[path.rsplit(".", 1)[-1]]), path)
+            if path.endswith(".js"):
+                folder = path.rsplit("/", 1)[0]
+                pending += [f"{folder}/{name}" for name in re.findall(r'from "\./([\w-]+\.js)"', await asset.text())]
+        self.assertIn("/admin/js/settings.js", seen)
         self.assertEqual((await self.client.get("/admin/settings.py")).status, 404)
         for method, path in [("GET", "/admin/api/status"), ("GET", "/admin/api/prompts"),
                              ("PUT", "/admin/api/prompts/personality"),

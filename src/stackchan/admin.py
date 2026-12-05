@@ -18,7 +18,10 @@ from .tools import NATIVE_GESTURES, Toolbox, system_prompt
 WEB = Path(__file__).with_name("web")
 # The README's banner, served from the project folder; the page hides it when it is missing.
 BANNER = Path(__file__).resolve().parents[2] / "docs" / "banners" / "pocket-kaiju-hero.webp"
-FILES = {"style.css": (WEB / "style.css", "text/css"), "app.js": (WEB / "app.js", "text/javascript"),
+TYPES = {".css": "text/css", ".js": "text/javascript"}  # module scripts load only with a JavaScript type
+# The page's stylesheets and modules, by their path under /admin/, and the banner.
+FILES = {**{path.relative_to(WEB).as_posix(): (path, TYPES[path.suffix])
+            for path in WEB.rglob("*") if path.suffix in TYPES},
          "banner.webp": (BANNER, "image/webp")}
 
 
@@ -59,7 +62,7 @@ class Admin:
         return web.FileResponse(WEB / "index.html", headers={"Cache-Control": "no-cache"})
 
     async def asset(self, request):
-        file, kind = FILES[request.path.rsplit("/", 1)[-1]]
+        file, kind = FILES[request.path.removeprefix("/admin/")]
         if not file.is_file():
             raise web.HTTPNotFound()
         return web.FileResponse(file, headers={"Content-Type": kind, "Cache-Control": "no-cache"})
