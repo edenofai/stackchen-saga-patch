@@ -8,16 +8,16 @@ from pathlib import Path
 
 from aiohttp import ClientError, web
 
-from . import lmstudio
-from .prompts import REGISTRY
-from .settings import Conflict, Invalid, SettingsFile, schema, settings
-from .status import Log, row
-from .tools import NATIVE_GESTURES, Toolbox, system_prompt
+from .. import lmstudio
+from ..prompts import REGISTRY
+from ..settings import Conflict, Invalid, SettingsFile, schema, settings
+from ..status import Log, row
+from ..tools import NATIVE_GESTURES, Toolbox, system_prompt
 
 
 WEB = Path(__file__).with_name("web")
 # The README's banner, served from the project folder; the page hides it when it is missing.
-BANNER = Path(__file__).resolve().parents[2] / "docs" / "banners" / "pocket-kaiju-hero.webp"
+BANNER = Path(__file__).resolve().parents[3] / "docs" / "banners" / "pocket-kaiju-hero.webp"
 TYPES = {".css": "text/css", ".js": "text/javascript"}  # module scripts load only with a JavaScript type
 # The page's stylesheets and modules, by their path under /admin/, and the banner.
 FILES = {**{path.relative_to(WEB).as_posix(): (path, TYPES[path.suffix])
