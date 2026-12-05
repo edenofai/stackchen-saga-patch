@@ -9,10 +9,10 @@
     "voice": "marin"
   },
   "local": {
-    "base_url": "http://127.0.0.1:1234/v1",
-    "model": "qwen/qwen3.8-27b",
+    "base_url": "http://127.0.0.1:1200/v1",
+    "model": "Qwen4-35B-A3B-Uncensored-oQ4e-mtp",
     "reasoning": "low",
-    "web_search": "duckduckgo"
+    "web_search": "tavily"
   },
   "speech": {
     "asr": "mlx-community/Qwen3-ASR-0.6B-8bit",
