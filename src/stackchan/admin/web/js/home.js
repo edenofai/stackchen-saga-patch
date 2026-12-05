@@ -11,12 +11,16 @@ const home = { data: null, error: null, lines: [], skew: 0, timer: null, busy: f
 
 const bridgeNow = () => (Date.now() + home.skew) / 1000;
 
+// Built once: toLocaleTimeString with options builds a formatter per call, and the log formats 300 lines at a time.
+const TIME = new Intl.DateTimeFormat([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const TIME_SECONDS = new Intl.DateTimeFormat([], { hour: "2-digit", minute: "2-digit", second: "2-digit",
+                                                   hourCycle: "h23" });
+const DAY = new Intl.DateTimeFormat([], { month: "short", day: "numeric" });
+
 function clock(seconds, withSeconds) {
   const date = new Date(seconds * 1000);
-  const time = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-                                             second: withSeconds ? "2-digit" : undefined });
-  return bridgeNow() - seconds < 20 * 3600 ? time
-    : `${date.toLocaleDateString([], { month: "short", day: "numeric" })} ${time}`;
+  const time = (withSeconds ? TIME_SECONDS : TIME).format(date);
+  return bridgeNow() - seconds < 20 * 3600 ? time : `${DAY.format(date)} ${time}`;
 }
 
 function duration(seconds) {
@@ -33,6 +37,8 @@ const pill = (kind, text) => h("span", { class: `pill ${kind}` }, text);
 function block(title, aside, ...body) {
   return h("section", { class: "card block" }, h("div", { class: "block-head" }, h("h2", {}, title), aside), body);
 }
+
+const empty = (title, status, text) => block(title, status, h("p", { class: "block-empty" }, text));
 
 // rows: [{ label, value, note, problem }]; rows without a value are left out.
 function facts(rows) {
@@ -87,8 +93,8 @@ export function render() {
   put(app,
     pageHead("Home", `StackChan and the bridge at a glance. This page refreshes every ${POLL / 1000} seconds.`),
     h("div", { class: "home" },
-      h("div", { class: "home-robots", id: "robots" }, block("StackChan", null, h("p", { class: "block-empty" }, "Loading…"))),
-      h("div", { id: "bridge" }, block("Bridge", null, h("p", { class: "block-empty" }, "Loading…"))),
+      h("div", { class: "home-robots", id: "robots" }, empty("StackChan", null, "Loading…")),
+      h("div", { id: "bridge" }, empty("Bridge", null, "Loading…")),
       h("section", { class: "card block log-card" },
         h("div", { class: "block-head" }, h("h2", {}, "Bridge log"), filter),
         h("div", { class: "log", id: "log", role: "log", tabindex: "0", "aria-label": "Bridge log" }),
@@ -101,11 +107,10 @@ export function render() {
 function showBlocks() {
   const { data, error } = home;
   if (!data && !error) return;  // the first answer is still on its way
-  const empty = (status, text) => block("StackChan", status, h("p", { class: "block-empty" }, text));
   swap(document.getElementById("robots"),
-    !data ? empty(pill("", "Unknown"), "Its details show up once the bridge answers.")
+    !data ? empty("StackChan", pill("", "Unknown"), "Its details show up once the bridge answers.")
     : data.robots.length ? data.robots.map((robot) => robotCard(robot, error && data.now))
-    : empty(pill("", "Not connected"), "StackChan hasn't connected since the bridge started. Tap it or say its wake "
+    : empty("StackChan", pill("", "Not connected"), "StackChan hasn't connected since the bridge started. Tap it or say its wake "
         + "word, and its details show up here."));
   swap(document.getElementById("bridge"), bridgeCard(data, error));
 }

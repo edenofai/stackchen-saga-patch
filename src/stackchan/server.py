@@ -156,5 +156,5 @@ def make_app(token, backend, admin=None):
     app.router.add_get("/xiaozhi/battery/{level}", battery, allow_head=False)
     app.router.add_post("/xiaozhi/vision/{session}", upload_photo)
     if admin:
-        admin.register(app, token, backend, robots)
+        admin.register(app, authorized, backend, robots)
     return app

@@ -1,6 +1,5 @@
 """The /admin page: edit prompts and settings in a browser. Its API takes the robot's token as a bearer token."""
 
-import hmac
 import json
 import os
 import time
@@ -16,13 +15,12 @@ from ..tools import NATIVE_GESTURES, Toolbox, system_prompt
 
 
 WEB = Path(__file__).with_name("web")
-# The README's banner, served from the project folder; the page hides it when it is missing.
+# The README's banner, served from the project folder.
 BANNER = Path(__file__).resolve().parents[3] / "docs" / "banners" / "pocket-kaiju-hero.webp"
-TYPES = {".css": "text/css", ".js": "text/javascript"}  # module scripts load only with a JavaScript type
-# The page's stylesheets and modules, by their path under /admin/, and the banner.
-FILES = {**{path.relative_to(WEB).as_posix(): (path, TYPES[path.suffix])
-            for path in WEB.rglob("*") if path.suffix in TYPES},
-         "banner.webp": (BANNER, "image/webp")}
+# The page's stylesheets and modules, by their path under /admin/, and the banner. FileResponse types them from
+# Python's built-in table, not the system's, so modules always get the JavaScript type they need to load.
+FILES = {**{path.relative_to(WEB).as_posix(): path for path in WEB.rglob("*") if path.suffix in (".css", ".js")},
+         "banner.webp": BANNER}
 
 
 class Admin:
@@ -34,15 +32,14 @@ class Admin:
         self.started = time.time()
         self.backend = self.robots = None
 
-    def register(self, app, token, backend=None, robots=None):
+    def register(self, app, authorized, backend=None, robots=None):
+        """authorized(request) is the bridge's check that a request carries its token."""
         self.backend, self.robots = backend, robots
-        expected = f"Bearer {token}".encode()
 
         def authorize(handler):
             async def checked(request):
-                if not hmac.compare_digest(request.headers.get("Authorization", "").encode(), expected):
-                    raise web.HTTPUnauthorized(text=json.dumps({"error": "Wrong or missing token"}),
-                                               content_type="application/json")
+                if not authorized(request):
+                    return problem(401, "Wrong or missing token")
                 return await handler(request)
             return checked
 
@@ -61,11 +58,8 @@ class Admin:
     async def page(self, request):
         return web.FileResponse(WEB / "index.html", headers={"Cache-Control": "no-cache"})
 
-    async def asset(self, request):
-        file, kind = FILES[request.path.removeprefix("/admin/")]
-        if not file.is_file():
-            raise web.HTTPNotFound()
-        return web.FileResponse(file, headers={"Content-Type": kind, "Cache-Control": "no-cache"})
+    async def asset(self, request):  # FileResponse answers 404 itself when the file is missing
+        return web.FileResponse(FILES[request.path.removeprefix("/admin/")], headers={"Cache-Control": "no-cache"})
 
     async def status(self, request):
         """Home: the running bridge, the robots it has seen, and the log lines numbered above ?after=."""
@@ -95,8 +89,7 @@ class Admin:
     async def save_prompt(self, request):
         name = request.match_info["name"]
         if name not in REGISTRY:
-            raise web.HTTPNotFound(text=json.dumps({"error": f"No prompt named {name}"}),
-                                   content_type="application/json")
+            return problem(404, f"No prompt named {name}")
         body = await json_body(request)
         if not isinstance(body.get("text"), str):
             return problem(400, "Send the prompt as {\"text\": ...}")

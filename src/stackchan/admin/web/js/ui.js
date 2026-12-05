@@ -35,7 +35,7 @@ export function toast(message) {  // errors only: confirmations show in the save
 }
 
 export function pageHead(title, text, className = "") {
-  return h("div", { class: `page-head ${className}`.trim() }, h("div", {}, h("h1", {}, title), h("p", {}, text)));
+  return h("div", { class: `page-head ${className}`.trim() }, h("h1", {}, title), h("p", {}, text));
 }
 
 // alert: announced to screen readers when it appears; leave it off for notices that redraw with their page.

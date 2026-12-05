@@ -14,6 +14,7 @@ class Prompt:
     used_by: tuple[str, ...]  # "local", "realtime"
     description: str
     placeholders: tuple[str, ...] = ()  # filled in with str.format, so other braces must be doubled
+    takes_effect: str = "from the next conversation"  # when the bridge next reads it, as /admin says after a save
 
 
 BOTH, LOCAL = ("local", "realtime"), ("local",)
@@ -27,7 +28,8 @@ REGISTRY = {prompt.name: prompt for prompt in [
            "Rewrites older turns as a summary once a conversation grows long. {messages} is replaced by the "
            "turns to summarize.", ("messages",)),
     Prompt("system/low-battery", "Low battery", BOTH,
-           "The spoken complaint when StackChan needs charging. Gets the battery percentage and previous line."),
+           "The spoken complaint when StackChan needs charging. Gets the battery percentage and previous line.",
+           takes_effect="for the next reminder"),
 ]}
 
 
