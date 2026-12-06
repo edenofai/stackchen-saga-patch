@@ -3,7 +3,6 @@
 import asyncio
 import json
 import logging
-import re
 import uuid
 from collections import deque
 
@@ -152,9 +151,8 @@ class Device:
                     yield "listen", event.get("mode", "auto")
                 elif kind == "listen" and event.get("state") == "detect" and event.get("text"):
                     # WakeNet names StackChan's wake word "Hi,Stack Chan"; this text is shown and answered.
-                    words = re.sub(r",\s*", ", ", event["text"])
+                    words = event["text"].replace(",", ", ")
                     logging.info("Woken by %r", words)
-                    self.note_activity()
                     yield "wake", words
                 elif kind == "listen" and event.get("state") == "stop" and self.listening:
                     self.listening = False
