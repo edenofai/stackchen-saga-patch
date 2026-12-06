@@ -2,8 +2,7 @@
 import { api, failed } from "./api.js";
 import { SAVE_TITLE, app, h, navItem, notice, pageHead, plural, put, showing, subtle, toast } from "./ui.js";
 
-const INTRO = "settings.json. Saved changes apply from StackChan’s next conversation; the server and speech models "
-  + "apply when the bridge restarts. Secrets stay in .env.";
+const INTRO = "Configure Stackchan Saga gateway. The server and speech models apply when the bridge restarts.";
 const SEARCH_LABELS = { duckduckgo: "DuckDuckGo", tavily: "Tavily" };
 
 let settings = null;        // { data, schema, etag, restart_needed }
