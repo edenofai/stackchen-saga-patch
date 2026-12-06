@@ -561,7 +561,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_saved_model_applies_from_the_next_conversation(self):
         async with asyncio.timeout(10):
-            for model, reasoning in (("test-model", "low"), ("other-model", "none"), ("plain-model", "unset")):
+            for model, reasoning in (("test-model", "low"), ("other-model", "none"), ("plain-model", "not supported")):
                 with self.saved(model=model, reasoning=reasoning):
                     device, _ = await self.connect([])
                     self.replies = [sse({"content": "Hi."})]
@@ -570,7 +570,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
                     await device.close()
                 request = self.requests[-1]
                 self.assertEqual(request["model"], model)
-                if reasoning == "unset":
+                if reasoning == "not supported":
                     self.assertNotIn("reasoning_effort", request)
                 else:
                     self.assertEqual(request["reasoning_effort"], reasoning)
