@@ -16,8 +16,9 @@
         },
         "reasoning": {
           "default": "low",
-          "description": "How much the model thinks before it replies. Higher levels think longer.",
+          "description": "How much the model thinks before it replies. Higher levels think longer; unset omits reasoning_effort for servers that reject it.",
           "enum": [
+            "unset",
             "none",
             "low",
             "medium",

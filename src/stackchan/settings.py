@@ -58,8 +58,10 @@ class Local(Section):
                                       "http://127.0.0.1:1234/v1 for LM Studio or http://127.0.0.1:11434/v1 for "
                                       "Ollama. If the server needs a key, set LLM_API_KEY in .env.")
     model: str = Field(title="Model")
-    reasoning: Literal["none", "low", "medium", "high"] = Field(
-        "low", title="Reasoning", description="How much the model thinks before it replies. Higher levels think longer.")
+    reasoning: Literal["unset", "none", "low", "medium", "high"] = Field(
+        "low", title="Reasoning",
+        description="How much the model thinks before it replies. Higher levels think longer; unset omits "
+                    "reasoning_effort for servers that reject it.")
     web_search: Literal["duckduckgo", "tavily"] = Field(
         "duckduckgo", title="Web search",
         description="Search engine for Local mode. DuckDuckGo needs no API key; Tavily requires TAVILY_API_KEY in .env.")

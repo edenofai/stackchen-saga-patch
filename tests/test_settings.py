@@ -57,6 +57,8 @@ class SettingsTest(unittest.TestCase):
         data = json.loads((ROOT / "settings.json").read_text(encoding="utf-8"))
         del data["local"]["reasoning"]
         self.assertEqual(config.validate(data).local.reasoning, "low")
+        self.assertEqual(config.validate({**data, "local": {**data["local"], "reasoning": "unset"}}).local.reasoning,
+                         "unset")
         with self.assertRaises(Invalid):
             config.validate({**data, "local": {**data["local"], "reasoning": "maximum"}})
 

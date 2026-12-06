@@ -22,7 +22,9 @@ SUMMARY_AFTER, SUMMARY_KEEP = 6000, 20  # summarize past this many tokens, keepi
 async def chat_model(local):
     """A chat model as settings.local names it. Its pooled connections belong to this event loop, so they close
     on leaving the block rather than at garbage collection."""
-    chat = ChatOpenAI(model=local.model, base_url=local.base_url, api_key=llm.KEY, reasoning_effort=local.reasoning)
+    # "unset" omits reasoning_effort so servers that reject this optional field still work.
+    effort = None if local.reasoning == "unset" else local.reasoning
+    chat = ChatOpenAI(model=local.model, base_url=local.base_url, api_key=llm.KEY, reasoning_effort=effort)
     try:
         yield chat
     finally:
