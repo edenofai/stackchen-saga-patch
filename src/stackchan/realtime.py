@@ -167,6 +167,8 @@ class Conversation:
         self.reply_pending = True
         self.toolbox.photo_taken = False
         await self.reply_if_ready()
+        if self.reply_in_flight:  # the robot's wait after "tts start" passes while the greeting is generated
+            await self.device.start_speaking()
 
     async def play(self):
         """Play reply audio in order. StackChan keeps speaking through a reply's calls into the reply to them."""

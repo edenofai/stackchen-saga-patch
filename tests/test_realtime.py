@@ -397,11 +397,13 @@ class TurnTest(unittest.IsolatedAsyncioTestCase):
             yield "wake", "Hi, Stack Chan"
 
         self.device.events = woken
+        self.device.send = mock.AsyncMock()
         await self.conversation.read_device()
         self.assertEqual(self.api.send_json.await_args_list, [
             mock.call({"type": "conversation.item.create", "item": {"type": "message", "role": "user", "content": [
                 {"type": "input_text", "text": "Hi, Stack Chan"}]}}),
             mock.call({"type": "response.create"})])
+        self.device.send.assert_awaited_once_with("tts", state="start")
         self.assertTrue(self.device.turn_busy())
 
     async def test_interrupt_before_response_is_created(self):
