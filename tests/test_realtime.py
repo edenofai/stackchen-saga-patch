@@ -392,6 +392,18 @@ class TurnTest(unittest.IsolatedAsyncioTestCase):
         self.api.__aiter__.return_value = [WSMessage(WSMsgType.TEXT, event, None)]
         await self.conversation.read_api()
 
+    async def test_wake_word_is_answered_as_the_first_line(self):
+        async def woken():
+            yield "wake", "Hi, Stack Chan"
+
+        self.device.events = woken
+        await self.conversation.read_device()
+        self.assertEqual(self.api.send_json.await_args_list, [
+            mock.call({"type": "conversation.item.create", "item": {"type": "message", "role": "user", "content": [
+                {"type": "input_text", "text": "Hi, Stack Chan"}]}}),
+            mock.call({"type": "response.create"})])
+        self.assertTrue(self.device.turn_busy())
+
     async def test_interrupt_before_response_is_created(self):
         await self.send("input_audio_buffer.committed")
         self.api.send_json.assert_awaited_once_with({"type": "response.create"})

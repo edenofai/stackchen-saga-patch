@@ -660,6 +660,22 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             heard = next(i for i, line in enumerate(logs.output) if line.endswith(": Hello!"))
             self.assertIn("INFO:root:Replied: Hi there! I smiled at you.", logs.output[heard:])
 
+    async def test_wake_word_is_greeted_back(self):
+        async with asyncio.timeout(10):
+            device, _ = await self.connect([])
+            self.replies = [sse({"content": "Hey, what's up?"})]
+            # The firmware reports the wake word, then opens the mic as it would after a tap.
+            await device.send_json({"type": "listen", "state": "detect", "text": "Hi,Stack Chan"})
+            await device.send_json({"type": "listen", "state": "start", "mode": "auto"})
+            events, frames = await self.reply(device)
+            self.assertEqual(events, [("stt", "Hi, Stack Chan"), ("tts", "start"), ("tts", "stop")])
+            self.assertEqual(frames, 2)
+            self.assertEqual(self.speech.heard, [])  # the robot recognized the words, so ASR has nothing to do
+            self.assertEqual(self.speech.spoken, [("Hey, what's up?", "english")])
+            last = self.requests[0]["messages"][-1]
+            self.assertEqual((last["role"], last["content"]), ("user", "Hi, Stack Chan"))
+            await device.close()
+
 
 class TavilyTest(unittest.IsolatedAsyncioTestCase):
     async def test_search_is_trimmed_and_fails_softly(self):

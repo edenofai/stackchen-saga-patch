@@ -157,6 +157,16 @@ class Conversation:
                 await self.api.send_json({"type": "input_audio_buffer.append", "audio": PUSH_TO_TALK_TAIL})
             elif kind == "abort":
                 await self.interrupt()
+            elif kind == "wake":
+                await self.greet(data)
+
+    async def greet(self, words):
+        """Answer the wake word, which the robot recognized itself, as the user's first line."""
+        await self.api.send_json({"type": "conversation.item.create", "item": {
+            "type": "message", "role": "user", "content": [{"type": "input_text", "text": words}]}})
+        self.reply_pending = True
+        self.toolbox.photo_taken = False
+        await self.reply_if_ready()
 
     async def play(self):
         """Play reply audio in order. StackChan keeps speaking through a reply's calls into the reply to them."""

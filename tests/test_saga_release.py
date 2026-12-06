@@ -28,6 +28,13 @@ class SagaReleaseTest(unittest.TestCase):
         protocol = (XIAOZHI / "protocols/websocket_protocol.cc").read_text()
         self.assertIn('cJSON_AddBoolToObject(features, "saga_viseme_v1", true);', protocol)
 
+    def test_wake_word_reaches_the_bridge_in_place_of_the_chime(self):
+        app = (XIAOZHI / "application.cc").read_text()
+        invoke = app.split("void Application::ContinueWakeWordInvoke(", 1)[1].split("\n}", 1)[0]
+        compiled = invoke.split("#else", 1)[1].split("#endif", 1)[0]  # Saga builds without SEND_WAKE_WORD_DATA
+        self.assertIn("protocol_->SendWakeWordDetected(wake_word);", compiled)
+        self.assertNotIn("play_popup_on_listening_", compiled)
+
     def test_preserves_mouth_animation_for_plain_notifications(self):
         display = " ".join((BOARD / "hal/board/stackchan_display.cc").read_text().split())
         self.assertIn("speaking && (Application::GetInstance().GetDeviceState() == kDeviceStateNotifying || "

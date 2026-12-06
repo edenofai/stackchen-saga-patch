@@ -147,6 +147,8 @@ class Conversation:
                     self.vad.reset(manual=data == "manual")
                 elif kind == "abort":
                     await self.cancel()
+                elif kind == "wake":  # the wake word is the user's first line, so StackChan greets back
+                    self.reply = asyncio.create_task(self.answer(data, time.perf_counter(), self.reply))
                 elif not self.device.speaking:  # the mic is ignored while StackChan talks
                     speech = self.vad.feed(data) if kind == "audio" else self.vad.flush()
                     if speech or self.vad.speech:
@@ -166,13 +168,17 @@ class Conversation:
         await self.device.stop()
 
     async def answer(self, speech, heard_at, previous=None):
+        """Reply to an utterance's PCM, or to the words of the English wake word, which the robot recognized."""
         try:
             if previous:
                 await asyncio.gather(previous, return_exceptions=True)
-            text, language = await self.backend.speech.transcribe(speech)
-            if not text:
-                return
-            logging.info("Heard (%s, ASR %.2fs): %s", language or "?", time.perf_counter() - heard_at, text)
+            if isinstance(speech, str):
+                text, language = speech, "english"
+            else:
+                text, language = await self.backend.speech.transcribe(speech)
+                if not text:
+                    return
+                logging.info("Heard (%s, ASR %.2fs): %s", language or "?", time.perf_counter() - heard_at, text)
             await self.device.send("stt", text=text)
             await self.device.start_speaking()
             self.toolbox.photo_taken = False

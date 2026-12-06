@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import re
 import uuid
 from collections import deque
 
@@ -131,7 +132,8 @@ class Device:
         return json.loads(result["content"][0]["text"])
 
     async def events(self):
-        """Yield ("audio", pcm) while the mic is open, ("listen", mode), ("stop", None) and ("abort", None)."""
+        """Yield ("audio", pcm) while the mic is open, ("listen", mode), ("stop", None), ("abort", None) and
+        ("wake", words) when the robot's wake word opened the conversation."""
         async for msg in self.ws:
             if msg.type == WSMsgType.BINARY:
                 if self.listening:
@@ -148,6 +150,12 @@ class Device:
                     self.listening = True
                     self.note_activity()
                     yield "listen", event.get("mode", "auto")
+                elif kind == "listen" and event.get("state") == "detect" and event.get("text"):
+                    # WakeNet names StackChan's wake word "Hi,Stack Chan"; this text is shown and answered.
+                    words = re.sub(r",\s*", ", ", event["text"])
+                    logging.info("Woken by %r", words)
+                    self.note_activity()
+                    yield "wake", words
                 elif kind == "listen" and event.get("state") == "stop" and self.listening:
                     self.listening = False
                     yield "stop", None

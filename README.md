@@ -60,7 +60,7 @@ uv run --locked --env-file .env stackchan
 
    Over USB, follow **Method A**’s manual steps. Back up NVS first because the sample CSV replaces the partition, including saved Wi-Fi settings. Use your device’s reported partition size and put the full URL above in the `ota_url,data,string,...` row, including the token. Restore your original backup to undo the change. [USB setup guide](https://github.com/rudyll/stackchan-ai-server#method-a--write-nvs-key-recommended) · [Espressif partition tool](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-guides/partition-tables.html#partition-tool-parttool-py)
    
-3. For phonetic lip-sync in Local mode, nods, head shakes, and steadier photos, install the [Stackchan Saga Patch](#chapter-6-stackchan-saga-patch). You can use stock firmware for voice conversations.
+3. For phonetic lip-sync in Local mode, nods, head shakes, steadier photos, and a greeting when you wake StackChan by voice, install the [Stackchan Saga Patch](#chapter-6-stackchan-saga-patch). You can use stock firmware for voice conversations.
 
 4. Reconnect Wi-Fi if needed, open **AI.AGENT**, then tap the screen or say **“Hi, StackChan.”** It shows up as connected on the [console](#chapter-5-tune-stackchan)’s **Home** page. [M5Stack wake-up guide](https://docs.m5stack.com/en/StackChan#ai-agent)
 
@@ -68,6 +68,7 @@ uv run --locked --env-file .env stackchan
 
 | Say | What happens |
 | --- | --- |
+| “Hi, StackChan.” | StackChan wakes up and greets you back, then listens. Tapping the screen wakes it without a greeting, ready for your question. |
 | “Smile, look left, and say hello.” | StackChan changes expression, turns its head, and speaks. |
 | “Nod.” | `nod` tilts the head 8° and back twice. StackChan keeps talking while it moves. |
 | “Shake your head.” | `shake_head` turns the head up to 8° to each side twice, then returns to its starting angle. |
