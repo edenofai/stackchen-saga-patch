@@ -476,7 +476,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0.3)  # long enough for the words said before it to start playing
                 return {"answer": "Rain.", "sources": [{"title": "Example", "url": "https://example.org"}]}
 
-            self.backend.search = search
+            self.enterContext(mock.patch.object(self.backend, "web_search", return_value=search))
             device, _ = await self.connect([])
             lookup = call("search_web", {"query": "Shanghai weather today"})
             self.replies = [sse({"role": "assistant", "content": "Let me look that up."}, lookup, finish="tool_calls"),
@@ -544,14 +544,9 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
                 fallback_row = {r["label"]: r for r in await self.backend.describe()}["Web search"]
             self.assertEqual((fallback_row["value"], fallback_row["problem"]), ("DuckDuckGo", True))
             self.assertIn("TAVILY_API_KEY", fallback_row["note"])
-            self.assertIsNotNone(self.backend.search)
-            with mock.patch.dict(os.environ, {"TAVILY_API_KEY": "tvly-test"}):
-                tavily_on = Local(self.speech, self.prompts, self.memory)
-                await tavily_on.start()
-                self.addAsyncCleanup(tavily_on.stop)
-                on_row = {r["label"]: r for r in await tavily_on.describe()}["Web search"]
-                self.assertEqual((on_row["value"], on_row["problem"]), ("Tavily", False))
-                self.assertIsNotNone(tavily_on.search)
+            with mock.patch.dict(os.environ, {"TAVILY_API_KEY": "tvly-test"}):  # a bridge started with the key
+                on_row = {r["label"]: r for r in await Local(self.speech, self.prompts, self.memory).describe()}
+                self.assertEqual((on_row["Web search"]["value"], on_row["Web search"]["problem"]), ("Tavily", False))
         self.speech.ready["asr"] = 1.04
         self.assertEqual((await self.backend.describe())[2]["note"], "Loaded in 1.0s")
         asked = self.model_lists
@@ -740,6 +735,9 @@ class PartsTest(unittest.TestCase):
         self.assertEqual(kokoro_voice("OK", "chinese"), "af_bella")
         self.assertEqual(kokoro_voice("Hola", "spanish"), "ef_dora")
         self.assertEqual(kokoro_voice("Hallo", "german"), "af_bella")
+        voices = settings.speech.voices.model_copy(update={"english": "af_heart"})
+        with mock.patch.object(settings, "speech", settings.speech.model_copy(update={"voices": voices})):
+            self.assertEqual(kokoro_voice("Hello", "english"), "af_heart")  # a saved voice speaks the next sentence
 
     def test_endpointer(self):
         vad = Endpointer()

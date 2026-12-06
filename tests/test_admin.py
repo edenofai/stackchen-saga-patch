@@ -41,6 +41,8 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.prompts = make_prompts(self)
         self.settings_file = copy_settings(self)
+        # The copied settings.json may choose Tavily, which saves only with a key, so don't rely on the shell's.
+        self.enterContext(mock.patch.dict(os.environ, {"TAVILY_API_KEY": "tvly-test"}))
         self.log = Log()
         self.running = settings.model_copy(deep=True)  # a save updates it, so each test gets its own
         self.client = TestClient(TestServer(make_app("robot-secret", Backend(), Admin(
@@ -173,6 +175,8 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
 
         data["server"]["port"] = 12801
         data["realtime"]["voice"] = "cedar"
+        data["speech"].update(asr="mlx-community/Qwen3-ASR-test", tts="mlx-community/Kokoro-test")
+        data["speech"]["voices"]["english"] = "af_heart"
         data["speech"]["voices"]["french"] = "af_bella"
         status, body, _ = await self.api("PUT", "/admin/api/settings", {"data": data}, etag)
         self.assertEqual(status, 400)
@@ -184,8 +188,10 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         saved = json.loads(self.settings_file.read_text(encoding="utf-8"))
         self.assertEqual(saved["$schema"], "./settings.schema.json")
         self.assertEqual((saved["server"]["port"], saved["realtime"]["voice"]), (12801, "cedar"))
-        # The voice applies from the next conversation; the port waits for a restart.
-        self.assertEqual((self.running.realtime.voice, self.running.server.port), ("cedar", settings.server.port))
+        # The voices apply from their next use; the port and the speech models wait for a restart.
+        self.assertEqual((self.running.realtime.voice, self.running.speech.voices.english), ("cedar", "af_heart"))
+        self.assertEqual((self.running.server.port, self.running.speech.asr, self.running.speech.tts),
+                         (settings.server.port, settings.speech.asr, settings.speech.tts))
         _, body, _ = await self.api("GET", "/admin/api/settings")
         self.assertTrue(body["restart_needed"])
         self.assertEqual((await self.api("PUT", "/admin/api/settings", {"data": data}, etag))[0], 412)
@@ -213,13 +219,14 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
             status, body, tag = await self.api("GET", path)
             self.assertEqual(status, 200)
             self.assertFalse(body["tavily_available"])
-            self.assertEqual(body["data"]["local"]["web_search"], "duckduckgo")
             data = body["data"]
             data["local"]["web_search"] = "tavily"
+            data["speech"]["voices"]["french"] = "af_bella"  # with another problem, the page shows both
             status, error, _ = await self.api("PUT", path, {"data": data}, tag)
             self.assertEqual(status, 400)
-            self.assertEqual(error["errors"], [{"path": "local.web_search",
-                                                "message": "Set TAVILY_API_KEY in .env to use Tavily"}])
+            self.assertEqual(error["errors"], [
+                {"path": "speech.voices.french", "message": "af_bella is not a French voice"},
+                {"path": "local.web_search", "message": "Set TAVILY_API_KEY in .env to use Tavily"}])
 
         with mock.patch.dict(os.environ, {"TAVILY_API_KEY": "tvly-test"}):
             _, body, tag = await self.api("GET", path)

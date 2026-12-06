@@ -52,7 +52,6 @@ class Realtime:
     visemes = False  # the API sends audio without phonemes, so the robot moves its mouth on its own
 
     def __init__(self, key, prompts, api_url=URL, responses_url=search.URL):
-        """The model and voice are read from settings.realtime for each conversation and reminder."""
         self.key, self.prompts = key, prompts
         self.api_url, self.responses_url = api_url, responses_url
 
@@ -86,7 +85,7 @@ class Realtime:
                 row("Web search", "OpenAI", f"Looked up by {search.MODEL}")]
 
     async def session(self, device):
-        realtime = settings.realtime  # saved since the last conversation, it applies from this one
+        realtime = settings.realtime
         async with ClientSession(timeout=ClientTimeout(total=None, sock_connect=15)) as client:
             async with client.ws_connect(self.api_url, params={"model": realtime.model},
                                          headers={"Authorization": f"Bearer {self.key}"}) as api:

@@ -19,10 +19,10 @@ export async function load() {
   await listModels();
 }
 
-// Ask the server at the draft's base URL for its models, unless they are listed already. Returns true if it asked.
+// Ask the server at the draft's base URL for its models, unless it has listed them already. Returns true if it asked.
 async function listModels() {
   const url = draft?.local?.base_url;
-  if (!url || url === llm.url) return false;
+  if (!url || (url === llm.url && !llm.error)) return false;
   const { data } = await api(`/admin/api/models?${new URLSearchParams({ url })}`);
   if (draft?.local?.base_url !== url) return false;  // the URL changed again while this server answered
   llm = { url, models: data.models || [], error: data.error || null };
@@ -95,7 +95,7 @@ export function render() {
                     title: SAVE_TITLE }, "Save settings"))));
   renderBanner();
   updateSaveBar();
-  relist();  // after a revert or reload, the base URL may name another server
+  relist();  // the base URL may name another server since the last list, or its server may have started
 }
 
 function children(path, node) {

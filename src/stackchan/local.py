@@ -36,7 +36,6 @@ class Local:
     visemes = True  # Kokoro times every phoneme, so the robot's mouth can follow the words
 
     def __init__(self, speech, prompts, memory):
-        """The model, its server and the web search come from settings.local as it is when each is used."""
         self.speech, self.prompts, self.memory_path = speech, prompts, memory
         self.stack = contextlib.AsyncExitStack()
         self.search_for = None  # the web_search setting self.search was made for
@@ -50,7 +49,6 @@ class Local:
         return self.search
 
     async def start(self):
-        self.web_search()  # the startup lines say if Tavily lacks its key
         self.memory = await self.stack.enter_async_context(AsyncSqliteSaver.from_conn_string(str(self.memory_path)))
         # Per robot: how many conversations it has started, and when it was last connected.
         await self.memory.conn.execute(
@@ -72,13 +70,12 @@ class Local:
     async def describe(self):
         """The rows Home shows about this backend."""
         self.web_search()
-        wanted = self.search_for
+        fallback = self.search_provider != self.search_for  # Tavily chosen without its key
         return [row("Mode", "Local"), await self.model_row(),
                 row("Speech recognition", settings.speech.asr.rsplit("/", 1)[-1], loaded(self.speech.ready.get("asr"))),
                 row("Speech synthesis", settings.speech.tts.rsplit("/", 1)[-1], loaded(self.speech.ready.get("tts"))),
                 row("Web search", SEARCH_LABELS[self.search_provider],
-                    "TAVILY_API_KEY is not set in .env" if self.search_provider != wanted else None,
-                    problem=self.search_provider != wanted)]
+                    "TAVILY_API_KEY is not set in .env" if fallback else None, problem=fallback)]
 
     async def model_row(self):
         """The language model and whether its server lists it, asked at most every CHECK seconds."""
@@ -94,7 +91,7 @@ class Local:
         return found
 
     async def session(self, device):
-        local = settings.local  # saved since the last conversation, it applies from this one
+        local = settings.local
         logging.info("Device %s connected to local speech with %s", device.id, local.model)
         thread = await self.wake(device.id)
         try:
