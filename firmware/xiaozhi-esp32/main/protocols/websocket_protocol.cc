@@ -181,6 +181,8 @@ bool WebsocketProtocol::OpenAudioChannel() {
         }
     });
 
+    // A late hello from the previous socket must not acknowledge this connection.
+    xEventGroupClearBits(event_group_handle_, WEBSOCKET_PROTOCOL_SERVER_HELLO_EVENT);
     ESP_LOGI(TAG, "Connecting to websocket server: %s with version: %d", url.c_str(), version_);
     if (auto connected = websocket_->Connect(url.c_str()); !connected) {
         ESP_LOGE(TAG, "Failed to connect to websocket server: %s",
@@ -205,6 +207,9 @@ bool WebsocketProtocol::OpenAudioChannel() {
         return false;
     }
 
+    if (on_connected_ != nullptr) {
+        on_connected_();
+    }
     if (on_audio_channel_opened_ != nullptr) {
         on_audio_channel_opened_();
     }

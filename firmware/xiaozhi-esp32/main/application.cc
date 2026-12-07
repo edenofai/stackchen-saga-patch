@@ -580,9 +580,16 @@ void Application::InitializeProtocol() {
     });
 
     protocol_->OnAudioChannelClosed([this, &board]() {
-        board.SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
-        Schedule([this]() {
-            if (battery_request_id_) EndBatteryReminder(false);
+        Schedule([this, &board]() {
+            // A retry can start before the previous channel's close is dispatched.
+            if (GetDeviceState() == kDeviceStateConnecting ||
+                (protocol_ && protocol_->IsAudioChannelOpened())) {
+                return;
+            }
+            board.SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
+            if (battery_request_id_) {
+                EndBatteryReminder(false);
+            }
             // Keep a network error visible until the next connection dismisses it.
             if (last_error_message_.empty()) {
                 Board::GetInstance().GetDisplay()->SetChatMessage("system", "");

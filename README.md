@@ -1,4 +1,4 @@
-# StackChan Voice Agent
+# StackChan Saga Patch
 
 ![StackChan, The Local Agent Saga. A smiling robot towers over a keycap city at sunset.](docs/banners/pocket-kaiju-hero.webp)
 
