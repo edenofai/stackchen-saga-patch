@@ -6,8 +6,8 @@ import unittest
 
 from stackchan import settings as config
 from stackchan.prompts import REGISTRY, PromptError, Prompts, check
-from stackchan.settings import (ASR_MODELS, REALTIME_MODELS, REALTIME_VOICES, TTS_MODELS, Conflict, Invalid,
-                                SettingsError, SettingsFile, etag, kokoro, load, schema, settings)
+from stackchan.settings import (ASR_MODELS, KOKORO_VOICES, REALTIME_MODELS, REALTIME_VOICES, TTS_MODELS, Conflict,
+                                Invalid, SettingsError, SettingsFile, etag, load, schema, settings)
 from support import ROOT, copy_settings, make_prompts, temp_folder
 
 
@@ -40,10 +40,25 @@ class SettingsTest(unittest.TestCase):
         self.assertIn(settings.realtime.voice, REALTIME_VOICES)
         self.assertIn(settings.speech.asr, ASR_MODELS)
         self.assertIn(settings.speech.tts, TTS_MODELS)
-        for language, voice in settings.speech.voices:
-            self.assertIn(voice, kokoro(language))
-            for option in kokoro(language):  # and validation accepts every voice the dropdown offers
-                config.Voices.model_validate({**settings.speech.voices.model_dump(), language: option})
+        self.assertIn(settings.speech.voice, KOKORO_VOICES)
+        for voice in KOKORO_VOICES:
+            config.Speech.model_validate({**settings.speech.model_dump(), "voice": voice})
+
+    def test_legacy_voices_migrate_on_save(self):
+        file = copy_settings(self)
+        legacy = json.loads(file.read_text(encoding="utf-8"))
+        del legacy["speech"]["voice"]
+        legacy["speech"]["voices"] = {"english": "bf_emma", "mandarin": "zf_xiaobei", "spanish": "ef_dora",
+                                       "french": "ff_siwis", "italian": "if_sara", "portuguese": "pf_dora"}
+        file.write_text(json.dumps(legacy), encoding="utf-8")
+        self.assertEqual(load(file).speech.voice, "bf_emma")
+        store = SettingsFile(file)
+        data, tag = store.read()
+        self.assertEqual(data["speech"]["voice"], "bf_emma")
+        self.assertNotIn("voices", data["speech"])
+        self.assertIn("voices", json.loads(file.read_text(encoding="utf-8"))["speech"])
+        store.save(data, tag)
+        self.assertEqual(json.loads(file.read_text(encoding="utf-8"))["speech"], data["speech"])
 
     def test_environment_names_the_file(self):
         file = copy_settings(self)
@@ -95,15 +110,13 @@ class SettingsTest(unittest.TestCase):
         data = json.loads((ROOT / "settings.json").read_text(encoding="utf-8"))
         data["server"]["port"] = "twelve"
         data["server"]["log_level"] = "DEBUG"  # fixed in code now
-        data["speech"]["voices"]["spanish"] = "ff_siwis"
-        data["speech"]["voices"]["german"] = "af_bella"  # one row per supported language
+        data["speech"]["voice"] = ""
         data["vad"] = {"aggressiveness": 2}  # robot constants live in code, not here
         with self.assertRaises(Invalid) as caught:
             config.validate(data)
         errors = {error["path"]: error["message"] for error in caught.exception.errors}
-        self.assertEqual(set(errors), {"server.port", "server.log_level", "speech.voices.spanish",
-                                       "speech.voices.german", "vad"})
-        self.assertEqual(errors["speech.voices.spanish"], "ff_siwis is not a Spanish voice")
+        self.assertEqual(set(errors), {"server.port", "server.log_level", "speech.voice", "vad"})
+        self.assertEqual(errors["speech.voice"], "Use a Kokoro voice ID such as af_bella")
 
     def test_save_checks_the_etag_and_keeps_the_schema_link(self):
         file = copy_settings(self)

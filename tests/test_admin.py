@@ -170,26 +170,28 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 200)
         self.assertNotIn("$schema", body["data"])
         self.assertEqual(body["schema"]["title"], "StackChan settings")
+        speech_fields = body["schema"]["$defs"]["Speech"]["properties"]
+        self.assertIn("voice", speech_fields)
+        self.assertNotIn("voices", speech_fields)
         self.assertFalse(body["restart_needed"])
         data = body["data"]
 
         data["server"]["port"] = 12801
         data["realtime"]["voice"] = "cedar"
         data["speech"].update(asr="mlx-community/Qwen3-ASR-test", tts="mlx-community/Kokoro-test")
-        data["speech"]["voices"]["english"] = "af_heart"
-        data["speech"]["voices"]["french"] = "af_bella"
+        data["speech"]["voice"] = "unknown"
         status, body, _ = await self.api("PUT", "/admin/api/settings", {"data": data}, etag)
         self.assertEqual(status, 400)
-        self.assertEqual(body["errors"], [{"path": "speech.voices.french", "message": "af_bella is not a French voice"}])
+        self.assertEqual(body["errors"], [{"path": "speech.voice", "message": "Use a Kokoro voice ID such as af_bella"}])
 
-        data["speech"]["voices"]["french"] = "ff_siwis"
+        data["speech"]["voice"] = "af_heart"
         status, body, new_etag = await self.api("PUT", "/admin/api/settings", {"data": data}, etag)
         self.assertEqual((status, body["etag"]), (200, new_etag))
         saved = json.loads(self.settings_file.read_text(encoding="utf-8"))
         self.assertEqual(saved["$schema"], "./settings.schema.json")
         self.assertEqual((saved["server"]["port"], saved["realtime"]["voice"]), (12801, "cedar"))
         # The voices apply from their next use; the port and the speech models wait for a restart.
-        self.assertEqual((self.running.realtime.voice, self.running.speech.voices.english), ("cedar", "af_heart"))
+        self.assertEqual((self.running.realtime.voice, self.running.speech.voice), ("cedar", "af_heart"))
         self.assertEqual((self.running.server.port, self.running.speech.asr, self.running.speech.tts),
                          (settings.server.port, settings.speech.asr, settings.speech.tts))
         _, body, _ = await self.api("GET", "/admin/api/settings")
@@ -221,11 +223,11 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(body["tavily_available"])
             data = body["data"]
             data["local"]["web_search"] = "tavily"
-            data["speech"]["voices"]["french"] = "af_bella"  # with another problem, the page shows both
+            data["speech"]["voice"] = "unknown"  # with another problem, the page shows both
             status, error, _ = await self.api("PUT", path, {"data": data}, tag)
             self.assertEqual(status, 400)
             self.assertEqual(error["errors"], [
-                {"path": "speech.voices.french", "message": "af_bella is not a French voice"},
+                {"path": "speech.voice", "message": "Use a Kokoro voice ID such as af_bella"},
                 {"path": "local.web_search", "message": "Set TAVILY_API_KEY in .env to use Tavily"}])
 
         with mock.patch.dict(os.environ, {"TAVILY_API_KEY": "tvly-test"}):

@@ -76,7 +76,7 @@ uv run --locked --env-file .env stackchan
 | “What’s the weather in New York?” | StackChan looks it up on the web and names a source. |
 | “Good night, StackChan.” | StackChan says goodbye, turns to face forward, and closes the session. It faces forward again when it falls asleep. Two minutes of silence also ends the session. |
 
-StackChan’s personality, including the gestures above, is in `prompts/personality.md`. In local mode, **Voice by language** in the console picks the Kokoro voice for each language. [Personality](prompts/personality.md) · [Kokoro voice catalog](https://huggingface.co/mlx-community/Kokoro-82M-bf16/blob/main/VOICES.md)
+StackChan’s personality, including the gestures above, is in `prompts/personality.md`. In the console, **Settings → Local speech → Voice** picks one Kokoro voice for every reply, with pronunciation chosen automatically. Older settings carry forward their saved English voice. [Personality](prompts/personality.md) · [Kokoro voice catalog](https://huggingface.co/mlx-community/Kokoro-82M-bf16/blob/main/VOICES.md)
 
 With the current Saga firmware, an awake **AI.AGENT** warns once at **20%, 10%, and 5%** as its battery drains. StackChan pulls a sad face and the bridge voices a fresh complaint with the measured charge. If it wakes at 8%, it gives one 8% warning and saves the last one for 5%. Plugging it in resets the warnings. StackChan waits for a gap in conversation and can request a line with the microphone closed. When the bridge is offline you still get the face, and StackChan keeps its usual sleep time. Edit **Low battery** on the console’s **Prompts** page to change the delivery.
 

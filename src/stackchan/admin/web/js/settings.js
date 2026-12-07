@@ -97,35 +97,15 @@ export function render() {
   relist();  // the base URL may name another server since the last list, or its server may have started
 }
 
-function children(path, node) {
-  const value = draftAt(path);
-  return h("div", { class: "fields" }, Object.entries(node.properties).map(([key, child]) => {
-    const resolved = resolve(child);
-    return resolved.type === "object" && resolved.properties
-      ? subsection([...path, key], resolved)
-      : field([...path, key], resolved, value[key]);
-  }));
-}
-
 function section(path, node) {
+  const value = draftAt(path);
+  const rows = Object.entries(node.properties).map(([key, child]) => field([...path, key], resolve(child), value[key]));
   const message = h("p", { class: "error", hidden: true });
   const box = h("details", { class: "card section", open: true },
     h("summary", {}, h("span", { class: "chev", "aria-hidden": "true" }),
       h("span", { class: "section-title" }, h("h2", {}, node.title || path.at(-1)),
         node.description ? h("p", {}, node.description) : null)),
-    h("div", { class: "section-body" }, message, children(path, node)));
-  fields.set(path.join("."), { box, message });
-  return box;
-}
-
-function subsection(path, node) {
-  const id = `s-${path.join("-")}`;
-  const message = h("p", { class: "error", hidden: true });
-  const box = h("div", { class: "subsection", role: "group", "aria-labelledby": id },
-    h("div", { class: "subsection-head" }, h("h3", { id }, node.title || path.at(-1)),
-      node.description ? h("p", {}, node.description) : null),
-    message,
-    children(path, node));
+    h("div", { class: "section-body" }, message, h("div", { class: "fields" }, rows)));
   fields.set(path.join("."), { box, message });
   return box;
 }

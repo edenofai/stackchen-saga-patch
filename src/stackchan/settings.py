@@ -23,18 +23,13 @@ REALTIME_MODELS = ["gpt-realtime-2.1", "gpt-realtime-2.1-mini", "gpt-realtime-2"
 REALTIME_VOICES = ["marin", "cedar", "alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse"]
 ASR_MODELS = ["mlx-community/Qwen3-ASR-0.6B-8bit", "mlx-community/Qwen3-ASR-1.7B-8bit"]
 TTS_MODELS = ["mlx-community/Kokoro-82M-bf16"]
-# Kokoro's voices for the languages below. A voice's first letter is its language code: af_bella, zf_xiaobei.
+# A Kokoro voice's first letter is the language it was trained for: af_bella, zf_xiaobei.
 KOKORO_VOICES = """
     af_alloy af_aoede af_bella af_heart af_jessica af_kore af_nicole af_nova af_river af_sarah af_sky
     am_adam am_echo am_eric am_fenrir am_liam am_michael am_onyx am_puck am_santa
     bf_alice bf_emma bf_isabella bf_lily bm_daniel bm_fable bm_george bm_lewis
     zf_xiaobei zf_xiaoni zf_xiaoxiao zf_xiaoyi zm_yunjian zm_yunxi zm_yunxia zm_yunyang
     ef_dora em_alex em_santa ff_siwis if_sara im_nicola pf_dora pm_alex pm_santa""".split()
-CODES = {"english": "ab", "mandarin": "z", "spanish": "e", "french": "f", "italian": "i", "portuguese": "p"}
-
-
-def kokoro(language):
-    return [voice for voice in KOKORO_VOICES if voice[0] in CODES[language]]
 
 
 class Section(BaseModel):
@@ -67,34 +62,24 @@ class Local(Section):
         description="Search engine for Local mode. DuckDuckGo needs no API key; Tavily requires TAVILY_API_KEY in .env.")
 
 
-class Voices(Section):
-    english: str = Field(title="English", description="Also speaks every language without a row here.",
-                         examples=kokoro("english"))
-    mandarin: str = Field(title="Mandarin", description="Speaks every reply that contains Chinese characters.",
-                          examples=kokoro("mandarin"))
-    spanish: str = Field(title="Spanish", examples=kokoro("spanish"))
-    french: str = Field(title="French", examples=kokoro("french"))
-    italian: str = Field(title="Italian", examples=kokoro("italian"))
-    portuguese: str = Field(title="Portuguese", examples=kokoro("portuguese"))
-
-    @field_validator("*")
-    @classmethod
-    def speaks_the_language(cls, voice, info):
-        if voice[:1] not in CODES[info.field_name]:
-            raise ValueError(f"{voice} is not a {cls.model_fields[info.field_name].title} voice")
-        return voice
-
-
 class Speech(Section):
     asr: str = Field(title="Speech recognition (STT)", examples=ASR_MODELS,
                      description="Qwen3-ASR for MLX. 1.7B hears more accurately than 0.6B but takes longer. A new "
                                  "model loads when the bridge restarts, downloading into models/ the first time.")
     tts: str = Field(title="Speech synthesis (TTS)", description="Kokoro for MLX. A new model loads when the bridge "
                                                                  "restarts.", examples=TTS_MODELS)
+    voice: str = Field(title="Voice", description="The Kokoro voice StackChan uses.",
+                       examples=KOKORO_VOICES)
     show_speech_bubble: bool = Field(False, strict=True, title="Show speech bubble",
                                      description="Display sentences on the screen as Stackchan speaks.")
-    voices: Voices = Field(title="Voice by language",
-                           description="The Kokoro voice for each language Qwen3-ASR hears.")
+
+    @field_validator("voice")
+    @classmethod
+    def kokoro_voice_id(cls, voice):
+        # Keep accepting unlisted voices from alternate Kokoro model packs.
+        if not voice or voice[0] not in "abzefip":
+            raise ValueError("Use a Kokoro voice ID such as af_bella")
+        return voice
 
 
 class Settings(Section):
@@ -154,10 +139,23 @@ def problems(error):
             for item in error.errors()]
 
 
+def settings_data(data):
+    if not isinstance(data, dict):
+        return data
+    data = {key: value for key, value in data.items() if key != "$schema"}
+    speech = data.get("speech")
+    if isinstance(speech, dict) and "voices" in speech:
+        speech = speech.copy()
+        voices = speech.pop("voices")
+        if isinstance(voices, dict) and "english" in voices:
+            speech.setdefault("voice", voices["english"])  # English was also the fallback voice.
+        data["speech"] = speech
+    return data
+
+
 def validate(data):
-    data = {key: value for key, value in data.items() if key != "$schema"} if isinstance(data, dict) else data
     try:
-        return Settings.model_validate(data)
+        return Settings.model_validate(settings_data(data))
     except ValidationError as exc:
         raise Invalid(problems(exc)) from None
 
@@ -201,11 +199,10 @@ class SettingsFile:
         """Return (settings without $schema, ETag)."""
         text = self.file.read_text(encoding="utf-8")
         data = json.loads(text)
-        data.pop("$schema", None)
         try:
             data = validate(data).model_dump(mode="json")  # include defaults when editing an older file
         except Invalid:
-            pass  # keep invalid values visible so they can be corrected in the console
+            data = settings_data(data)  # keep invalid values visible so they can be corrected in the console
         return data, etag(text)
 
     def save(self, data, if_match):

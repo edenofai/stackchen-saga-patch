@@ -6,7 +6,7 @@
       "properties": {
         "base_url": {
           "default": "http://127.0.0.1:1234/v1",
-          "description": "The OpenAI-compatible API address, usually ending in /v1, such as http://127.0.0.1:1234/v1 for LM Studio. If the server needs a key, set LLM_API_KEY in .env.",
+          "description": "The OpenAI-compatible API address, usually ending in /v1, such as http://127.0.0.1:1234/v1 for LM Studio or http://127.0.0.1:11434/v1 for Ollama. If the server needs a key, set LLM_API_KEY in .env.",
           "title": "Base URL",
           "type": "string"
         },
@@ -125,31 +125,8 @@
           "title": "Speech synthesis (TTS)",
           "type": "string"
         },
-        "show_speech_bubble": {
-          "default": false,
-          "description": "Display sentences on the screen as Stackchan speaks.",
-          "title": "Show speech bubble",
-          "type": "boolean"
-        },
-        "voices": {
-          "$ref": "#/$defs/Voices",
-          "description": "The Kokoro voice for each language Qwen3-ASR hears.",
-          "title": "Voice by language"
-        }
-      },
-      "required": [
-        "asr",
-        "tts",
-        "voices"
-      ],
-      "title": "Speech",
-      "type": "object"
-    },
-    "Voices": {
-      "additionalProperties": false,
-      "properties": {
-        "english": {
-          "description": "Also speaks every language without a row here.",
+        "voice": {
+          "description": "The Kokoro voice StackChan uses for every reply.",
           "examples": [
             "af_alloy",
             "af_aoede",
@@ -178,14 +155,7 @@
             "bm_daniel",
             "bm_fable",
             "bm_george",
-            "bm_lewis"
-          ],
-          "title": "English",
-          "type": "string"
-        },
-        "mandarin": {
-          "description": "Speaks every reply that contains Chinese characters.",
-          "examples": [
+            "bm_lewis",
             "zf_xiaobei",
             "zf_xiaoni",
             "zf_xiaoxiao",
@@ -193,54 +163,33 @@
             "zm_yunjian",
             "zm_yunxi",
             "zm_yunxia",
-            "zm_yunyang"
-          ],
-          "title": "Mandarin",
-          "type": "string"
-        },
-        "spanish": {
-          "examples": [
+            "zm_yunyang",
             "ef_dora",
             "em_alex",
-            "em_santa"
-          ],
-          "title": "Spanish",
-          "type": "string"
-        },
-        "french": {
-          "examples": [
-            "ff_siwis"
-          ],
-          "title": "French",
-          "type": "string"
-        },
-        "italian": {
-          "examples": [
+            "em_santa",
+            "ff_siwis",
             "if_sara",
-            "im_nicola"
-          ],
-          "title": "Italian",
-          "type": "string"
-        },
-        "portuguese": {
-          "examples": [
+            "im_nicola",
             "pf_dora",
             "pm_alex",
             "pm_santa"
           ],
-          "title": "Portuguese",
+          "title": "Voice",
           "type": "string"
+        },
+        "show_speech_bubble": {
+          "default": false,
+          "description": "Display sentences on the screen as Stackchan speaks.",
+          "title": "Show speech bubble",
+          "type": "boolean"
         }
       },
       "required": [
-        "english",
-        "mandarin",
-        "spanish",
-        "french",
-        "italian",
-        "portuguese"
+        "asr",
+        "tts",
+        "voice"
       ],
-      "title": "Voices",
+      "title": "Speech",
       "type": "object"
     }
   },
