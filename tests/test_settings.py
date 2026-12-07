@@ -60,6 +60,13 @@ class SettingsTest(unittest.TestCase):
         store.save(data, tag)
         self.assertEqual(json.loads(file.read_text(encoding="utf-8"))["speech"], data["speech"])
 
+    def test_retired_reply_language_keeps_the_selected_voice(self):
+        data = settings.model_dump(mode="json")
+        data["speech"].update(voice="zf_xiaobei", language="French")
+        speech = config.validate(data).speech.model_dump()
+        self.assertEqual(speech["voice"], "zf_xiaobei")
+        self.assertNotIn("language", speech)
+
     def test_environment_names_the_file(self):
         file = copy_settings(self)
         found = subprocess.run([sys.executable, "-c", "from stackchan.settings import FILE; print(FILE)"],

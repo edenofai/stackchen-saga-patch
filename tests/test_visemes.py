@@ -9,6 +9,7 @@ import opuslib_next as opus
 
 from stackchan.audio import Audio, FRAME_BYTES, RATE, SAMPLES
 from stackchan.device import Device
+from stackchan.settings import settings
 from stackchan.speech import Speech
 from stackchan.visemes import (AFTER, AH, BEFORE, CLOSED, EARLY, EE, GLIDES, NARROW, OO, REST, SCHWA, SLOT, SOUNDS,
                                UNIT, frame, spans)
@@ -85,6 +86,17 @@ class SpansTest(unittest.TestCase):
 
 
 class SynthesisTest(unittest.TestCase):
+    def test_kokoro_reads_the_reply_verbatim_with_the_saved_voice(self):
+        speech = Speech(ROOT)
+        self.addCleanup(speech.pool.shutdown)
+        speech.pipeline = mock.Mock(return_value=())
+        mlx = SimpleNamespace(core=mock.Mock())
+        with mock.patch.dict("sys.modules", {"mlx": mlx, "mlx.core": mlx.core}), \
+                mock.patch.object(settings.speech, "voice", "jf_alpha"):
+            for text in ("Bonjour, il fait 18°C.", "你好。"):
+                speech._synthesize(text)
+                speech.pipeline.assert_called_with(text, voice="jf_alpha")
+
     def test_missing_timing_preserves_pcm_and_other_parts_phonemes(self):
         voiced = np.full((1, 3 * UNIT), 0.25, dtype=np.float32)
         gap = np.zeros((1, 2 * SLOT), dtype=np.float32)
@@ -94,14 +106,13 @@ class SynthesisTest(unittest.TestCase):
                  SimpleNamespace(audio=voiced, phonemes="i", pred_dur=np.array([1, 1, 1]))]
         speech = Speech(ROOT)
         self.addCleanup(speech.pool.shutdown)
-        speech.tts = mock.Mock(vocab=VOCAB)
-        speech.tts._get_pipeline.return_value.return_value = parts
+        speech.pipeline = mock.Mock(model=SimpleNamespace(vocab=VOCAB), return_value=parts)
         mlx = SimpleNamespace(core=mock.Mock())
         with mock.patch.dict("sys.modules", {"mlx": mlx, "mlx.core": mlx.core}), self.assertLogs(level="WARNING"):
-            pcm, cues = speech._synthesize("Peekaboo!", "english")
+            pcm, cues = speech._synthesize("Peekaboo!")
         with mock.patch.dict("sys.modules", {"mlx": mlx, "mlx.core": mlx.core}), mock.patch(
                 "stackchan.speech.visemes.spans") as timing:
-            self.assertEqual(speech._synthesize("Peekaboo!", "english", mouth_cues=False), (pcm, []))
+            self.assertEqual(speech._synthesize("Peekaboo!", mouth_cues=False), (pcm, []))
             timing.assert_not_called()
         expected = np.concatenate([part.audio[0] for part in parts])
         self.assertEqual(pcm, (expected * 32767).astype("<i2").tobytes())

@@ -21,7 +21,6 @@ from stackchan.local import Local
 from stackchan.sentences import Sentences
 from stackchan.server import make_app
 from stackchan.settings import settings
-from stackchan.speech import Speech
 from stackchan.tools import HEAD, NATIVE_GESTURES
 from stackchan.vad import Endpointer, FRAME_BYTES as VAD_FRAME
 from support import make_prompts
@@ -40,10 +39,10 @@ class FakeSpeech:
 
     async def transcribe(self, pcm):
         self.heard.append(len(pcm))
-        return self.transcripts.pop(0), "english"
+        return self.transcripts.pop(0)
 
-    async def synthesize(self, text, language, *, mouth_cues=True):
-        self.spoken.append((text, language))
+    async def synthesize(self, text, *, mouth_cues=True):
+        self.spoken.append(text)
         return bytes(FRAME_BYTES * 2), self.cues if mouth_cues else []
 
 
@@ -115,13 +114,13 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.get("/xiaozhi/battery/19")).status, 401)
         for level in ("21", "-1", "unknown"):
             self.assertEqual((await self.client.get("/xiaozhi/battery/" + level, headers=headers)).status, 400)
-        for robot, level, word, joke, previous in [
-            ("robot-1", 20, "twenty", "Aborted.", "(first reminder)"),
-            ("robot-1", 19, "nineteen", "First joke.", "(first reminder)"),
-            ("robot-1", 10, "ten", "New joke.", "First joke."),
-            ("robot-1", 5, "five", "Final joke.", "New joke."),
-            ("robot-2", 8, "eight", "Already low.", "(first reminder)"),
-            ("robot-2", 0, "zero", "Last call.", "Already low."),
+        for robot, level, joke, previous in [
+            ("robot-1", 20, "Aborted.", "(first reminder)"),
+            ("robot-1", 19, "First joke.", "(first reminder)"),
+            ("robot-1", 10, "New joke.", "First joke."),
+            ("robot-1", 5, "Final joke.", "New joke."),
+            ("robot-2", 8, "Already low.", "(first reminder)"),
+            ("robot-2", 0, "Last call.", "Already low."),
         ]:
             headers["Device-Id"] = robot
             self.replies.append(f"I have <battery_level> battery left. {joke}")
@@ -131,7 +130,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             audio = await response.read()
             self.assertTrue(audio.startswith(b"OggS"))
             self.assertIn(b"OpusHead", audio)
-            self.assertEqual(self.speech.spoken[-1], (f"I have {word} percent battery left. {joke}", "english"))
+            self.assertEqual(self.speech.spoken[-1], f"I have {level}% battery left. {joke}")
             instructions, facts = (message["content"] for message in self.requests[-1]["messages"])
             self.assertIn("<battery_level>", instructions)
             self.assertIn(str(level), facts)
@@ -155,7 +154,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
         self.replies.append("I have <battery_level> battery left. Try that charger.")
         response = await self.client.get("/xiaozhi/battery/5?played=0", headers=headers)
         self.assertEqual(response.status, 200)
-        self.assertEqual(self.speech.spoken, [("I have five percent battery left. Try that charger.", "english")])
+        self.assertEqual(self.speech.spoken, ["I have 5% battery left. Try that charger."])
 
     async def test_battery_reminder_defers_to_new_conversation(self):
         device, _ = await self.connect([])
@@ -216,9 +215,9 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             "tools": [{"name": name} for name in tools]}}})
         return device, init["params"]["capabilities"]["vision"]
 
-    async def say(self, device, transcript):
+    async def say(self, device, transcript, language="english"):
         """Push-to-talk one utterance; the fake ASR hears the transcript."""
-        self.speech.transcripts.append(transcript)
+        self.speech.transcripts.append((transcript, language))
         mic = opus.Encoder(16000, 1, "voip")
         await device.send_json({"type": "listen", "state": "start", "mode": "manual"})
         for _ in range(5):
@@ -257,7 +256,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             # The greeting plays while the face changes and the head turns.
             self.assertEqual(sorted(events[2:-1]), [("llm", "happy"), ("mcp", None)])
             self.assertEqual(events[-1], ("tts", "stop"))
-            self.assertEqual(self.speech.spoken, [("Hi there!", "english"), ("I looked left.", "english")])
+            self.assertEqual(self.speech.spoken, ["Hi there!", "I looked left."])
             self.assertEqual(frames, 4)
             self.assertEqual(self.rpcs, [{"name": HEAD, "arguments": {"yaw": -20, "pitch": 10, "speed": 150}}])
 
@@ -268,7 +267,8 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
                              ["show_emotion", "end_conversation", "search_web", "look"])
             system = first["messages"][0]["content"]
             self.assertTrue(system.startswith("Test prompt\n\n"))
-            self.assertTrue(system.endswith(self.prompts["system/spoken"]))
+            self.assertIn(self.prompts["system/spoken"], system)
+            self.assertIn("The speaker is using english.", system)
             results = [(m["role"], json.loads(m["content"])) for m in second["messages"][-2:]]
             self.assertEqual(results, [("tool", {"sent": "happy"}), ("tool", {"moved": True})])
             await device.close()
@@ -465,7 +465,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
                     "content": [{"type": "text", "text": "true"}]}}})
                 # Only a closed session lets the robot go idle and, later, sleep.
                 self.assertEqual((await device.receive()).type, WSMsgType.CLOSE)
-            self.assertEqual(self.speech.spoken, [("Good night!", "english")])
+            self.assertEqual(self.speech.spoken, ["Good night!"])
             self.assertIn(tools.GOODBYE_INSTRUCTIONS, self.requests[0]["messages"][0]["content"])
             self.assertEqual(json.loads(self.requests[1]["messages"][-1]["content"])["message"],
                              "Say a short goodbye now. You stop listening after it.")
@@ -486,7 +486,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn(tools.SEARCH_INSTRUCTIONS, self.requests[0]["messages"][0]["content"])
             # The face turns doubtful during the lookup, then clears as the answer plays.
             self.assertEqual(events[2:], [("llm", "doubtful"), ("llm", "neutral"), ("tts", "stop")])
-            self.assertEqual(self.speech.spoken[-1], ("Rain today, says Example.", "english"))
+            self.assertEqual(self.speech.spoken[-1], "Rain today, says Example.")
 
             # A face the model picks after the lookup stays up.
             self.replies = [sse({"role": "assistant"}, lookup, finish="tool_calls"),
@@ -607,7 +607,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
         async with asyncio.timeout(10):
             device, _ = await self.connect([])
             self.replies = [sse({"content": "Hello! Goodbye."})]
-            await self.say(device, "Say hello and goodbye.")
+            await self.say(device, "Dis bonjour et au revoir en anglais.", language="french")
             self.assertEqual((await device.receive_json())["type"], "stt")
             self.assertEqual((await device.receive_json())["state"], "start")
             for sentence in ("Hello!", "Goodbye."):
@@ -616,6 +616,8 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
                 for _ in range(2):
                     self.assertTrue(await device.receive_bytes())
             self.assertEqual((await device.receive_json())["state"], "stop")
+            self.assertIn("The speaker is using french.", self.requests[0]["messages"][0]["content"])
+            self.assertEqual(self.speech.spoken, ["Hello!", "Goodbye."])
             await device.close()
 
     async def test_lip_sync_cues_travel_in_each_audio_frame(self):
@@ -671,7 +673,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(events, [("stt", "Hi, Stack Chan"), ("tts", "start"), ("tts", "stop")])
             self.assertEqual(frames, 2)
             self.assertEqual(self.speech.heard, [])  # the robot recognized the words, so ASR has nothing to do
-            self.assertEqual(self.speech.spoken, [("Hey, what's up?", "english")])
+            self.assertEqual(self.speech.spoken, ["Hey, what's up?"])
             last = self.requests[0]["messages"][-1]
             self.assertEqual((last["role"], last["content"]), ("user", "Hi, Stack Chan"))
             await device.close()
@@ -743,31 +745,6 @@ class PartsTest(unittest.TestCase):
         self.assertEqual(splitter.feed("please.\n你好！🤖今天"), ["Yes, please.", "你好！"])
         self.assertEqual(splitter.flush(), ["今天"])
         self.assertEqual(splitter.feed("[hello there.] ") + splitter.flush(), ["hello there."])
-
-    def test_degrees_are_spoken(self):
-        self.assertEqual(Sentences().feed("It is 18.8°C (65°F) today. Turn 90° left. "),
-                         ["It is 18.8 degrees Celsius (65 degrees Fahrenheit) today.", "Turn 90 degrees left."])
-        self.assertEqual(Sentences().feed("上海今天18°C。"), ["上海今天18摄氏度。"])
-
-    def test_kokoro_uses_the_saved_voice_across_languages(self):
-        speech = Speech(settings.path("models"))
-        self.addCleanup(speech.pool.shutdown)
-        speech.tts = mock.Mock()
-        pipeline = speech.tts._get_pipeline.return_value
-        pipeline.return_value = ()
-        mx = mock.Mock()
-        with mock.patch.dict("sys.modules", {"mlx": mock.Mock(core=mx), "mlx.core": mx}):
-            with mock.patch.object(settings.speech, "voice", "af_bella"):
-                for text, heard, lang_code in [("Hello", "english", "a"), ("你好", "english", "z"),
-                                               ("OK", "chinese", "a"), ("Hola", "spanish", "e"),
-                                               ("Hallo", "german", "a")]:
-                    speech._synthesize(text, heard)
-                    speech.tts._get_pipeline.assert_called_with(lang_code)
-                    pipeline.assert_called_with(text, voice="af_bella")
-            with mock.patch.object(settings.speech, "voice", "bf_emma"):
-                speech._synthesize("Hello", "english")
-                speech.tts._get_pipeline.assert_called_with("b")
-                pipeline.assert_called_with("Hello", voice="bf_emma")
 
     def test_endpointer(self):
         vad = Endpointer()

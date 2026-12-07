@@ -48,12 +48,11 @@ en-core-web-sm = { url = "https://github.com/explosion/spacy-models/releases/dow
 
 # Kokoro's G2P. misaki 0.9.4 caps Python below 3.13, and its [en] extra pulls in
 # torch through spacy-curated-transformers, which only the unused transformer G2P
-# needs. This keeps its English, espeak, and Mandarin requirements.
+# needs. Keep the English pipeline and its espeak fallback.
 [[tool.uv.dependency-metadata]]
 name = "misaki"
 version = "0.9.4"
 requires-python = ">=3.8"
 requires-dist = [
     "addict", "regex", "numpy", "espeakng-loader", "num2words", "phonemizer-fork", "spacy",
-    "cn2an", "jieba", "ordered-set", "pypinyin", "pypinyin-dict",
 ]

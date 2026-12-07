@@ -64,7 +64,7 @@ class Local:
         async with agent.chat_model(settings.local) as chat:
             reply = await chat.ainvoke([SystemMessage(instructions), HumanMessage(facts)])  # no history or tools
         line = fill_battery_level(level, reply.text.strip())
-        pcm, _ = await self.speech.synthesize(line, "english", mouth_cues=False)
+        pcm, _ = await self.speech.synthesize(line, mouth_cues=False)
         return line, pcm
 
     async def describe(self):
@@ -136,8 +136,11 @@ class Conversation:
         self.reply = None
         device.turn_busy = lambda: self.reply is not None or bool(self.vad.speech)
 
-    def agent(self):
-        return agent.build(self.chat, self.toolbox, self.photo, self.system, self.backend.memory, self.summary)
+    def agent(self, language=""):
+        system = self.system
+        if language:
+            system += f"\n\nThe speaker is using {language}. Reply in that language unless asked otherwise."
+        return agent.build(self.chat, self.toolbox, self.photo, system, self.backend.memory, self.summary)
 
     async def run(self):
         discovery = asyncio.create_task(self.device.discover())
@@ -219,7 +222,7 @@ class Conversation:
 
         async def voice():  # in its own task: LangGraph only starts a tool step once the stream is read again
             while (sentence := await lines.get()) is not None:
-                pcm, cues = await speech.synthesize(sentence, language, mouth_cues=self.device.visemes)
+                pcm, cues = await speech.synthesize(sentence, mouth_cues=self.device.visemes)
                 await voiced.put((sentence, pcm, cues))
 
         def say(sentences):
@@ -229,8 +232,8 @@ class Conversation:
         voicer = asyncio.create_task(voice())
         try:
             sentences, message = Sentences(), None
-            async for chunk, meta in self.agent().astream({"messages": [HumanMessage(text)]}, self.config,
-                                                          stream_mode="messages"):
+            async for chunk, meta in self.agent(language).astream({"messages": [HumanMessage(text)]}, self.config,
+                                                                  stream_mode="messages"):
                 if meta.get("langgraph_node") != "model" or not isinstance(chunk, AIMessageChunk):
                     continue
                 if chunk.id != message:  # a new model call after tools: finish the previous one's words

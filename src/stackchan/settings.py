@@ -7,6 +7,7 @@ settings.schema.json after changing the models: uv run python -m stackchan.setti
 import hashlib
 import json
 import os
+import re
 import tempfile
 from pathlib import Path
 from typing import Literal
@@ -23,13 +24,13 @@ REALTIME_MODELS = ["gpt-realtime-2.1", "gpt-realtime-2.1-mini", "gpt-realtime-2"
 REALTIME_VOICES = ["marin", "cedar", "alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse"]
 ASR_MODELS = ["mlx-community/Qwen3-ASR-0.6B-8bit", "mlx-community/Qwen3-ASR-1.7B-8bit"]
 TTS_MODELS = ["mlx-community/Kokoro-82M-bf16"]
-# A Kokoro voice's first letter is the language it was trained for: af_bella, zf_xiaobei.
 KOKORO_VOICES = """
     af_alloy af_aoede af_bella af_heart af_jessica af_kore af_nicole af_nova af_river af_sarah af_sky
     am_adam am_echo am_eric am_fenrir am_liam am_michael am_onyx am_puck am_santa
     bf_alice bf_emma bf_isabella bf_lily bm_daniel bm_fable bm_george bm_lewis
     zf_xiaobei zf_xiaoni zf_xiaoxiao zf_xiaoyi zm_yunjian zm_yunxi zm_yunxia zm_yunyang
-    ef_dora em_alex em_santa ff_siwis if_sara im_nicola pf_dora pm_alex pm_santa""".split()
+    ef_dora em_alex em_santa ff_siwis hf_alpha hf_beta hm_omega hm_psi if_sara im_nicola
+    jf_alpha jf_gongitsune jf_nezumi jf_tebukuro jm_kumo pf_dora pm_alex pm_santa""".split()
 
 
 class Section(BaseModel):
@@ -68,16 +69,14 @@ class Speech(Section):
                                  "model loads when the bridge restarts, downloading into models/ the first time.")
     tts: str = Field(title="Speech synthesis (TTS)", description="Kokoro for MLX. A new model loads when the bridge "
                                                                  "restarts.", examples=TTS_MODELS)
-    voice: str = Field(title="Voice", description="The Kokoro voice StackChan uses.",
-                       examples=KOKORO_VOICES)
+    voice: str = Field(title="Voice", description="Use this Kokoro voice for every reply.", examples=KOKORO_VOICES)
     show_speech_bubble: bool = Field(False, strict=True, title="Show speech bubble",
                                      description="Display sentences on the screen as Stackchan speaks.")
 
     @field_validator("voice")
     @classmethod
     def kokoro_voice_id(cls, voice):
-        # Keep accepting unlisted voices from alternate Kokoro model packs.
-        if not voice or voice[0] not in "abzefip":
+        if not re.fullmatch(r"[a-z][fm]_[\w-]+", voice, re.ASCII):
             raise ValueError("Use a Kokoro voice ID such as af_bella")
         return voice
 
@@ -144,9 +143,10 @@ def settings_data(data):
         return data
     data = {key: value for key, value in data.items() if key != "$schema"}
     speech = data.get("speech")
-    if isinstance(speech, dict) and "voices" in speech:
+    if isinstance(speech, dict) and ("voices" in speech or "language" in speech):
         speech = speech.copy()
-        voices = speech.pop("voices")
+        speech.pop("language", None)
+        voices = speech.pop("voices", None)
         if isinstance(voices, dict) and "english" in voices:
             speech.setdefault("voice", voices["english"])  # English was also the fallback voice.
         data["speech"] = speech
@@ -198,11 +198,11 @@ class SettingsFile:
     def read(self):
         """Return (settings without $schema, ETag)."""
         text = self.file.read_text(encoding="utf-8")
-        data = json.loads(text)
+        data = settings_data(json.loads(text))
         try:
-            data = validate(data).model_dump(mode="json")  # include defaults when editing an older file
-        except Invalid:
-            data = settings_data(data)  # keep invalid values visible so they can be corrected in the console
+            data = Settings.model_validate(data).model_dump(mode="json")
+        except ValidationError:
+            pass  # Keep invalid values visible for correction in the console.
         return data, etag(text)
 
     def save(self, data, if_match):

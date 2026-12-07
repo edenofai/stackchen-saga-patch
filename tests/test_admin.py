@@ -172,6 +172,7 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["schema"]["title"], "StackChan settings")
         speech_fields = body["schema"]["$defs"]["Speech"]["properties"]
         self.assertIn("voice", speech_fields)
+        self.assertNotIn("language", speech_fields)
         self.assertNotIn("voices", speech_fields)
         self.assertFalse(body["restart_needed"])
         data = body["data"]
