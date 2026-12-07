@@ -81,6 +81,21 @@ class Speech(Section):
         return voice
 
 
+class Tools(Section):
+    show_emotion: bool = Field(True, strict=True, title="Show emotion",
+                               description="Change the expression on StackChan's screen.")
+    look: bool = Field(True, strict=True, title="Look",
+                       description="Turn StackChan's head to specific angles.")
+    gestures: bool = Field(True, strict=True, title="Gestures",
+                           description="Nod and shake StackChan's head.")
+    take_photo: bool = Field(True, strict=True, title="Take photo",
+                             description="Capture a photo with StackChan's camera.")
+    search_web: bool = Field(True, strict=True, title="Web search",
+                             description="Look up current public facts online.")
+    end_conversation: bool = Field(True, strict=True, title="End conversation",
+                                   description="End the session after StackChan says goodbye.")
+
+
 class Settings(Section):
     """StackChan bridge settings. Secrets stay in .env."""
 
@@ -92,6 +107,8 @@ class Settings(Section):
     realtime: Realtime = Field(title="OpenAI Realtime", description="Used without --local.")
     local: Local = Field(title="Local agent", description="Used with --local: a model on an OpenAI-compatible server.")
     speech: Speech = Field(title="Local speech", description="Used with --local: Qwen3-ASR listens, Kokoro speaks.")
+    tools: Tools = Field(default_factory=Tools, title="Tools",
+                         description="Enable or disable StackChan's tools. Applies from the next conversation.")
     _root: Path = PrivateAttr(default_factory=Path.cwd)
 
     def path(self, name):
@@ -101,7 +118,7 @@ class Settings(Section):
     def apply(self, new):
         """Run with new, a saved edit. Each setting is read where it is used, so it applies from its next use: the
         next sentence or conversation. The server and the speech models keep their values until a restart."""
-        self.realtime, self.local = new.realtime, new.local
+        self.realtime, self.local, self.tools = new.realtime, new.local, new.tools
         self.speech = new.speech.model_copy(update={"asr": self.speech.asr, "tts": self.speech.tts})
 
 

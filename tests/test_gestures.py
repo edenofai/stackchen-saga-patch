@@ -36,17 +36,18 @@ class GestureTest(unittest.IsolatedAsyncioTestCase):
                 self.device.read.reset_mock()
                 self.device.read.side_effect = [{"state": "running"}, {"state": "running"}, {"state": "done"}]
                 before = asyncio.get_running_loop().time()
-                with patch("stackchan.tools.asyncio.sleep", new_callable=AsyncMock):
+                with patch("stackchan.tools._head.asyncio.sleep", new_callable=AsyncMock):
                     result, _ = await self.toolbox.call(name, "{}")
                     # The reply goes on once the robot starts the gesture; the head stays taken until it ends.
                     self.assertEqual(self.device.read.await_count, 1)
-                    self.assertTrue(self.toolbox.head.locked())
-                    await asyncio.gather(*self.toolbox.gestures)
+                    head = self.toolbox.ctx.head
+                    self.assertTrue(head.lock.locked())
+                    await asyncio.gather(*head.gestures)
                 after = asyncio.get_running_loop().time()
-                self.assertFalse(self.toolbox.head.locked())
+                self.assertFalse(head.lock.locked())
                 self.assertEqual(result, {"success": True})
-                self.assertGreaterEqual(self.toolbox.head_still_at, before + self.toolbox.GESTURE_SETTLE)
-                self.assertLessEqual(self.toolbox.head_still_at, after + self.toolbox.GESTURE_SETTLE)
+                self.assertGreaterEqual(head.still_at, before + head.GESTURE_SETTLE)
+                self.assertLessEqual(head.still_at, after + head.GESTURE_SETTLE)
                 start, *polls = self.device.read.await_args_list
                 self.assertEqual(start.args, (tool,))
                 self.assertTrue(1 <= start.kwargs["id"] < 2**31)
@@ -55,7 +56,8 @@ class GestureTest(unittest.IsolatedAsyncioTestCase):
                 self.device.rpc.assert_not_awaited()
 
     async def test_native_failure_settles_without_cancelling(self):
-        self.toolbox.GESTURE_POLL, self.toolbox.HEAD_SETTLE = 0, 0.01
+        head = self.toolbox.ctx.head
+        head.GESTURE_POLL, head.HEAD_SETTLE = 0, 0.01
         before = asyncio.get_running_loop().time()
         self.device.read.side_effect = [{"state": "limited"}]  # refused at the start: the model hears why
         result, _ = await self.toolbox.call("nod", "{}")
@@ -64,9 +66,9 @@ class GestureTest(unittest.IsolatedAsyncioTestCase):
         result, _ = await self.toolbox.call("nod", "{}")
         self.assertEqual(result, {"success": True})
         with self.assertLogs(level="WARNING") as logs:
-            await asyncio.gather(*self.toolbox.gestures)
+            await asyncio.gather(*head.gestures)
         self.assertIn("missed_target", logs.output[0])
-        self.assertGreaterEqual(self.toolbox.head_still_at, before + self.toolbox.HEAD_SETTLE)
+        self.assertGreaterEqual(head.still_at, before + head.HEAD_SETTLE)
         self.device.rpc.assert_not_awaited()
 
     async def test_native_cancellation_with_start_acknowledgement_pending(self):
@@ -86,7 +88,8 @@ class GestureTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_native_timeout_cancels_the_gesture(self):
         tool = NATIVE_GESTURES["nod"]
-        self.toolbox.GESTURE_TIMEOUT, self.toolbox.HEAD_SETTLE = 0.02, 0
+        head = self.toolbox.ctx.head
+        head.GESTURE_TIMEOUT, head.HEAD_SETTLE = 0.02, 0
         async def silent(tool, **arguments):
             await asyncio.Future()
         self.device.read.side_effect = silent  # never confirmed: the model hears it failed
@@ -97,7 +100,7 @@ class GestureTest(unittest.IsolatedAsyncioTestCase):
         result, _ = await self.toolbox.call("nod", "{}")
         self.assertEqual(result, {"success": True})
         with self.assertLogs(level="WARNING"):
-            await asyncio.gather(*self.toolbox.gestures)
+            await asyncio.gather(*head.gestures)
         # Either way the robot is told to stop, in case the gesture is still running.
         starts = [c.kwargs for c in self.device.read.await_args_list if "action" not in c.kwargs]
         self.assertEqual(self.device.rpc.await_args_list, [
@@ -113,9 +116,10 @@ class GestureTest(unittest.IsolatedAsyncioTestCase):
             return {"state": "done"}
         self.device.read.side_effect = gesture
         self.device.camera = SimpleNamespace(take_photo=AsyncMock(return_value=b"jpeg"))
-        self.toolbox.HEAD_SETTLE = 0.05
+        head = self.toolbox.ctx.head
+        head.HEAD_SETTLE = 0.05
         await self.toolbox.call("look", '{"yaw":-20,"pitch":5}')
-        still = self.toolbox.head_still_at
+        still = head.still_at
         _, photo = await self.toolbox.call("take_photo", "{}")
         self.assertTrue(photo)
         self.assertLess(clock(), still)
@@ -182,12 +186,13 @@ class GestureTest(unittest.IsolatedAsyncioTestCase):
         self.device.rpc.side_effect = look
         self.device.send = AsyncMock(side_effect=face)
         self.device.camera = SimpleNamespace(take_photo=AsyncMock(side_effect=photo))
-        self.toolbox.GESTURE_POLL = self.toolbox.GESTURE_SETTLE = self.toolbox.HEAD_SETTLE = 0.01
+        head = self.toolbox.ctx.head
+        head.GESTURE_POLL = head.GESTURE_SETTLE = head.HEAD_SETTLE = 0.01
         calls = [("nod", "{}"), ("look", '{"yaw":-20,"pitch":5}'), ("take_photo", "{}"), ("shake_head", "{}"),
                  ("show_emotion", '{"emotion":"happy"}')]
         async with asyncio.timeout(2):
             results = await asyncio.gather(*(self.toolbox.call(name, args) for name, args in calls))
-            await asyncio.gather(*self.toolbox.gestures)  # the shake's call returned once it started
+            await asyncio.gather(*head.gestures)  # the shake's call returned once it started
         self.assertFalse([result for result, _ in results if "error" in result])
         nod, shake = NATIVE_GESTURES["nod"], NATIVE_GESTURES["shake_head"]
         self.assertLess(log.index("happy"), log.index((nod, "status")))  # a face doesn't wait its turn

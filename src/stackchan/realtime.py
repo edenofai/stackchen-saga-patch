@@ -81,8 +81,10 @@ class Realtime:
     async def describe(self):
         """The rows Home shows about this backend."""
         realtime = settings.realtime
+        search_row = (row("Web search", "OpenAI", f"Looked up by {search.MODEL}")
+                      if settings.tools.search_web else row("Web search", "Disabled"))
         return [row("Mode", "OpenAI Realtime"), row("Model", realtime.model), row("Voice", realtime.voice),
-                row("Web search", "OpenAI", f"Looked up by {search.MODEL}")]
+                search_row]
 
     async def session(self, device):
         realtime = settings.realtime
@@ -91,8 +93,10 @@ class Realtime:
                                          headers={"Authorization": f"Bearer {self.key}"}) as api:
                 logging.info("Device connected to %s", realtime.model)
                 self.prompts.reload()  # prompts edited since the last conversation apply from this one
-                lookup = partial(search.web_search, client, self.responses_url, self.key)
-                await Conversation(device, api, Toolbox(device, self.prompts, lookup), realtime.voice).run()
+                enabled = settings.tools
+                lookup = partial(search.web_search, client, self.responses_url, self.key) if enabled.search_web else None
+                await Conversation(device, api, Toolbox(device, self.prompts, lookup, enabled=enabled),
+                                   realtime.voice).run()
 
 
 class Conversation:
@@ -165,7 +169,7 @@ class Conversation:
         await self.api.send_json({"type": "conversation.item.create", "item": {
             "type": "message", "role": "user", "content": [{"type": "input_text", "text": words}]}})
         self.reply_pending = True
-        self.toolbox.photo_taken = False
+        self.toolbox.begin_turn()
         await self.reply_if_ready()
         if self.reply_in_flight:  # the robot's wait after "tts start" passes while the greeting is generated
             await self.device.start_speaking()
@@ -229,7 +233,7 @@ class Conversation:
                 self.user_speaking = False
                 self.reply_pending = True
                 self.device.note_activity()
-                self.toolbox.photo_taken = False
+                self.toolbox.begin_turn()
                 await self.reply_if_ready()
             elif kind == "response.created":
                 self.response_id = event["response"]["id"]

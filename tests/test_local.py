@@ -323,7 +323,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             self.replies = [sse(call("nod", {}), call("shake_head", {}, index=1), finish="tool_calls"),
                             sse({"content": "Done."})]
             await self.say(device, "Nod, then shake your head.")
-            with mock.patch.object(tools.Toolbox, "GESTURE_POLL", 0.01):
+            with mock.patch.object(tools.HeadController, "GESTURE_POLL", 0.01):
                 await self.reply(device, robot)
             names = [tool["function"]["name"] for tool in self.requests[0]["tools"]]
             self.assertIn("nod", names)
@@ -339,7 +339,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
     async def test_native_gesture_abort_before_start_acknowledgement(self):
         async with asyncio.timeout(10):
             name = "self.robot.nod"
-            self.enterContext(mock.patch("stackchan.tools.secrets.randbelow", side_effect=[321, 654]))
+            self.enterContext(mock.patch("stackchan.tools._head.secrets.randbelow", side_effect=[321, 654]))
             device, _ = await self.connect([name])
             self.replies = [sse(call("nod", {}), finish="tool_calls")]
             await self.say(device, "Nod.")

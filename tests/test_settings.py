@@ -137,6 +137,20 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual((saved["$schema"], saved["server"]["port"]), ("./settings.schema.json", 12801))
         self.assertEqual(new_tag, etag(file.read_text(encoding="utf-8")))
 
+    def test_tools_default_to_enabled_and_validate_strictly(self):
+        """A settings.json from before the tools section still loads with every tool enabled."""
+        data = json.loads((ROOT / "settings.json").read_text(encoding="utf-8"))
+        del data["tools"]
+        loaded = config.validate(data)
+        self.assertEqual(loaded.tools.model_dump(), {
+            "show_emotion": True, "look": True, "gestures": True,
+            "take_photo": True, "search_web": True, "end_conversation": True,
+        })
+        with self.assertRaises(Invalid):
+            config.validate({**data, "tools": {"gestures": "yes"}})
+        with self.assertRaises(Invalid):
+            config.validate({**data, "tools": {"nod": False}})  # grouped under gestures, not separate fields
+
 
 class PromptsTest(unittest.TestCase):
     def test_shipped_prompts_are_valid(self):

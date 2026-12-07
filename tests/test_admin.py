@@ -16,7 +16,7 @@ from stackchan.device import Device
 from stackchan.server import make_app
 from stackchan.settings import SettingsFile, settings
 from stackchan.status import INFO, STATUS, Log, Robots, Terminal, announce, row
-from stackchan.tools import HEAD, SEARCH_INSTRUCTIONS
+from stackchan.tools import CAMERA_INSTRUCTIONS, HEAD, SEARCH_INSTRUCTIONS
 from support import copy_settings, make_prompts
 
 
@@ -215,6 +215,25 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
             self.assertIs(body["data"]["speech"]["show_speech_bubble"], enabled)
             self.assertIs(self.running.speech.show_speech_bubble, enabled)  # applied without a restart
             self.assertFalse(body["restart_needed"])
+
+    async def test_tools_setting_updates_preview_without_restart(self):
+        path = "/admin/api/settings"
+        _, body, tag = await self.api("GET", path)
+        body["data"]["tools"]["gestures"] = False
+        body["data"]["tools"]["take_photo"] = False
+        status, _, _ = await self.api("PUT", path, {"data": body["data"]}, tag)
+        self.assertEqual(status, 200)
+        self.assertFalse(self.running.tools.gestures)
+        self.assertFalse(self.running.tools.take_photo)
+
+        _, after, _ = await self.api("GET", path)
+        self.assertFalse(after["restart_needed"])
+
+        status, preview, _ = await self.api("GET", "/admin/api/preview?backend=local")
+        self.assertEqual(status, 200)
+        self.assertEqual([tool["name"] for tool in preview["tools"]],
+                         ["show_emotion", "end_conversation", "search_web", "look"])
+        self.assertNotIn(CAMERA_INSTRUCTIONS, preview["system"])
 
     async def test_web_search_setting_requires_tavily_key(self):
         path = "/admin/api/settings"

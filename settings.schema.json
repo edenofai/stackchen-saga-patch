@@ -200,6 +200,49 @@
       ],
       "title": "Speech",
       "type": "object"
+    },
+    "Tools": {
+      "additionalProperties": false,
+      "properties": {
+        "show_emotion": {
+          "default": true,
+          "description": "Change the expression on StackChan's screen.",
+          "title": "Show emotion",
+          "type": "boolean"
+        },
+        "look": {
+          "default": true,
+          "description": "Turn StackChan's head to specific angles.",
+          "title": "Look",
+          "type": "boolean"
+        },
+        "gestures": {
+          "default": true,
+          "description": "Nod and shake StackChan's head.",
+          "title": "Gestures",
+          "type": "boolean"
+        },
+        "take_photo": {
+          "default": true,
+          "description": "Capture a photo with StackChan's camera.",
+          "title": "Take photo",
+          "type": "boolean"
+        },
+        "search_web": {
+          "default": true,
+          "description": "Look up current public facts online.",
+          "title": "Web search",
+          "type": "boolean"
+        },
+        "end_conversation": {
+          "default": true,
+          "description": "End the session after StackChan says goodbye.",
+          "title": "End conversation",
+          "type": "boolean"
+        }
+      },
+      "title": "Tools",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -223,6 +266,10 @@
       "$ref": "#/$defs/Speech",
       "description": "Used with --local: Qwen3-ASR listens, Kokoro speaks.",
       "title": "Local speech"
+    },
+    "tools": {
+      "$ref": "#/$defs/Tools",
+      "description": "Enable or disable StackChan's tools. Applies from the next conversation."
     },
     "$schema": {
       "type": "string"

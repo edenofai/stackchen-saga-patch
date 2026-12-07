@@ -3137,6 +3137,7 @@ version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },
+    { name = "langchain-core" },
     { name = "opuslib-next" },
     { name = "pydantic" },
 ]
@@ -3165,6 +3166,7 @@ requires-dist = [
     { name = "huggingface-hub", marker = "extra == 'local'", specifier = ">=2.5" },
     { name = "langchain", marker = "extra == 'local'", specifier = ">=1.5.2" },
     { name = "langchain-community", marker = "extra == 'local'", specifier = ">=0.4.2" },
+    { name = "langchain-core", specifier = ">=1.8.5" },
     { name = "langchain-openai", marker = "extra == 'local'", specifier = ">=1.8.5" },
     { name = "langchain-tavily", marker = "extra == 'local'", specifier = ">=0.2.18" },
     { name = "langgraph-checkpoint-sqlite", marker = "extra == 'local'", specifier = ">=3.1.3" },

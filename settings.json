@@ -19,5 +19,13 @@
     "tts": "mlx-community/Kokoro-82M-bf16",
     "voice": "af_bella",
     "show_speech_bubble": false
+  },
+  "tools": {
+    "show_emotion": true,
+    "look": true,
+    "gestures": true,
+    "take_photo": true,
+    "search_web": true,
+    "end_conversation": true
   }
 }

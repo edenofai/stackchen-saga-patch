@@ -101,12 +101,15 @@ class Admin:
         backend = request.query.get("backend", "local")
         if backend not in ("local", "realtime"):
             return problem(400, "backend must be local or realtime")
-        search = request.query.get("search", "1") == "1"
+        enabled = self.running.tools
+        search = request.query["search"] == "1" if "search" in request.query else enabled.search_web
+        preview_tools = enabled.model_copy(update={"search_web": search})
         self.prompts.reload()
         return web.json_response({
             "backend": backend, "search": search,
-            "system": system_prompt(self.prompts, search, spoken=backend == "local"),
-            "tools": Toolbox.tool_specs(search, head=True, camera=True, native_tools=NATIVE_GESTURES.values()),
+            "system": system_prompt(self.prompts, search, spoken=backend == "local", enabled=preview_tools),
+            "tools": Toolbox.tool_specs(search, head=True, camera=True,
+                                        native_tools=NATIVE_GESTURES.values(), enabled=preview_tools),
         })
 
     async def read_settings(self, request):

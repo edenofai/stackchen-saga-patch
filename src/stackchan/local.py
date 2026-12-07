@@ -69,13 +69,17 @@ class Local:
 
     async def describe(self):
         """The rows Home shows about this backend."""
-        self.web_search()
-        fallback = self.search_provider != self.search_for  # Tavily chosen without its key
+        if settings.tools.search_web:
+            self.web_search()
+            fallback = self.search_provider != self.search_for  # Tavily chosen without its key
+            search_row = row("Web search", SEARCH_LABELS[self.search_provider],
+                             "TAVILY_API_KEY is not set in .env" if fallback else None, problem=fallback)
+        else:
+            search_row = row("Web search", "Disabled")
         return [row("Mode", "Local"), await self.model_row(),
                 row("Speech recognition", settings.speech.asr.rsplit("/", 1)[-1], loaded(self.speech.ready.get("asr"))),
                 row("Speech synthesis", settings.speech.tts.rsplit("/", 1)[-1], loaded(self.speech.ready.get("tts"))),
-                row("Web search", SEARCH_LABELS[self.search_provider],
-                    "TAVILY_API_KEY is not set in .env" if fallback else None, problem=fallback)]
+                search_row]
 
     async def model_row(self):
         """The language model and whether its server lists it, asked at most every CHECK seconds."""
@@ -125,8 +129,10 @@ class Conversation:
     def __init__(self, backend, device, thread, chat):
         self.backend, self.device, self.chat = backend, device, chat
         backend.prompts.reload()  # prompts edited since the last conversation apply from this one
-        self.toolbox = Toolbox(device, backend.prompts, backend.web_search())
-        self.photo = agent.Photo()
+        enabled = settings.tools
+        search = backend.web_search() if enabled.search_web else None
+        self.toolbox = Toolbox(device, backend.prompts, search, enabled=enabled)
+        self.photo = agent.Photo(self.toolbox.ctx)
         self.system = self.toolbox.instructions(spoken=True)
         self.summary = agent.summarizer(self.chat, backend.prompts["local/memory-summary"])
         # A conversation lasts until the robot sleeps, so it survives reconnects and bridge restarts. One message's
@@ -184,7 +190,7 @@ class Conversation:
                 logging.info("Heard (%s, ASR %.2fs): %s", language or "?", time.perf_counter() - heard_at, text)
             await self.device.send("stt", text=text)
             await self.device.start_speaking()
-            self.toolbox.photo_taken = False
+            self.toolbox.begin_turn()
             voiced = asyncio.Queue()
             writer = asyncio.create_task(self.think(text, language, voiced))
             try:

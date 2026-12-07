@@ -1,7 +1,6 @@
 """The local agent: LangChain on an OpenAI-compatible server, with SQLite memory and DuckDuckGo or Tavily web search."""
 
 import contextlib
-import json
 import logging
 import os
 import urllib.request
@@ -9,7 +8,6 @@ import urllib.request
 from langchain.agents import create_agent
 from langchain.agents.middleware import AgentMiddleware, SummarizationMiddleware
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
-from langchain_core.tools import StructuredTool
 from langchain_openai import ChatOpenAI
 
 from . import llm
@@ -115,38 +113,26 @@ def web_search(provider="duckduckgo", max_results=3, excerpt_chars=300):
 class Photo(AgentMiddleware):
     """Show the model the newest camera photo, right after its take_photo result, without saving it to memory."""
 
-    def __init__(self):
+    def __init__(self, ctx):
         super().__init__()
-        self.url = None  # JPEG data URL
+        self.ctx = ctx
 
     async def awrap_model_call(self, request, handler):
         messages = list(request.messages)
-        if self.url:
+        if self.ctx.latest_photo:
             for index in range(len(messages) - 1, -1, -1):
                 if isinstance(messages[index], ToolMessage) and messages[index].name == "take_photo":
-                    messages.insert(index + 1, HumanMessage([{"type": "text", "text": "The photo you took:"},
-                                                             {"type": "image_url", "image_url": {"url": self.url}}]))
+                    messages.insert(index + 1, HumanMessage([
+                        {"type": "text", "text": "The photo you took:"},
+                        {"type": "image_url", "image_url": {"url": self.ctx.latest_photo}},
+                    ]))
                     break
         return await handler(request.override(messages=messages))
 
 
-def tools(toolbox, photo):
-    """Wrap the session's device tools (and search) as LangChain tools; one schema serves both modes."""
-    def runner(name):  # LangChain inspects a real function, so no functools.partial here
-        async def run(**args):
-            result, image = await toolbox.call(name, json.dumps(args))
-            if image:
-                photo.url = image
-            return result  # LangChain serializes it without escaping non-ASCII, saving tokens on Chinese turns
-        return run
-
-    return [StructuredTool(name=spec["name"], description=spec["description"], args_schema=spec["parameters"],
-                           coroutine=runner(spec["name"])) for spec in toolbox.specs()]
-
-
 def build(model, toolbox, photo, system_prompt, memory, summary):
     # Building is ~1 ms, so each turn gets an agent with whatever tools the robot has reported.
-    return create_agent(model, tools(toolbox, photo), system_prompt=system_prompt,
+    return create_agent(model, toolbox.langchain_tools(), system_prompt=system_prompt,
                         middleware=[photo, summary], checkpointer=memory)
 
 
