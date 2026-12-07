@@ -197,6 +197,11 @@ void Application::Run() {
             if (GetDeviceState() == kDeviceStateNotifying) {
                 StopNotification();
             }
+            // Close the failed session before another can open: a socket left open reports
+            // its disconnect when the next wake replaces it, sending that session to idle.
+            if (protocol_) {
+                protocol_->CloseAudioChannel(false);
+            }
             SetDeviceState(kDeviceStateIdle);
             Alert(Lang::Strings::ERROR, last_error_message_.c_str(), "cancel",
                   Lang::Sounds::OGG_EXCLAMATION);
@@ -244,15 +249,15 @@ void Application::Run() {
         }
 
         if (bits & MAIN_EVENT_SEND_AUDIO) {
-            while (auto packet = audio_service_.PopPacketFromSendQueue()) {
+            // One packet per pass: draining until empty never returns while the link
+            // sends slower than the mic records, which starves taps, wake words and replies.
+            if (auto packet = audio_service_.PopPacketFromSendQueue()) {
                 if (protocol_ && !protocol_->SendAudio(std::move(packet))) {
-                    // Drop the remaining packets. Leaving them in the queue would
-                    // stall the Opus codec task (it waits for queue space), which in
-                    // turn deadlocks the whole audio input pipeline, as no new
-                    // MAIN_EVENT_SEND_AUDIO event would ever be triggered again.
+                    // The transport raises an error when a failure ends the session.
                     while (audio_service_.PopPacketFromSendQueue())
                         ;
-                    break;
+                } else {
+                    xEventGroupSetBits(event_group_, MAIN_EVENT_SEND_AUDIO);  // more may be queued
                 }
             }
         }
@@ -578,8 +583,10 @@ void Application::InitializeProtocol() {
         board.SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
         Schedule([this]() {
             if (battery_request_id_) EndBatteryReminder(false);
-            auto display = Board::GetInstance().GetDisplay();
-            display->SetChatMessage("system", "");
+            // Keep a network error visible until the next connection dismisses it.
+            if (last_error_message_.empty()) {
+                Board::GetInstance().GetDisplay()->SetChatMessage("system", "");
+            }
             SetDeviceState(kDeviceStateIdle);
         });
     });
