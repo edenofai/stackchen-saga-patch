@@ -8,7 +8,6 @@ if(CMAKE_GENERATOR MATCHES "^Ninja")
 endif()
 
 set(PROJECT_VER "1.6.2")
-add_definitions(-DFIRMWARE_VERSION=\"${PROJECT_VER}\")
 
 # Add this line to disable the specific warning
 add_compile_options(-Wno-missing-field-initializers)

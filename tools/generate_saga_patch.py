@@ -9,7 +9,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PATCH = ROOT / "patches/stackchan-v1.6.2-saga.patch"
+PATCH = ROOT / "patches/stackchan-v1.6.2-saga-v0.2.patch"
 # Local imports of M5Stack 0808a479 and XiaoZhi 49b4380b, before any Saga edits.
 STACKCHAN = "0f6537891ffb60cd0bec65aaf193d5891505fa0a"
 XIAOZHI = "c3a069f84278e19b7e40050cef9ac12202f2a55f"

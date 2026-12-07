@@ -335,6 +335,9 @@ idf_component_register(SRCS ${SOURCES}
                     )
 
 include("${CMAKE_CURRENT_LIST_DIR}/saga_voice.cmake")
+idf_build_get_property(base_firmware_version PROJECT_VER)
+target_compile_definitions(${COMPONENT_LIB} PRIVATE
+    FIRMWARE_DISPLAY_VERSION="${base_firmware_version} Saga patch v0.2")
 set_property(SOURCE hal/hal.cpp APPEND PROPERTY COMPILE_DEFINITIONS
     SAGA_VOICE_PROFILE="stackchan-saga-voice-v1")
 

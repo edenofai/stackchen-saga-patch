@@ -131,6 +131,7 @@ void Hal::updateHeapStatusLog()
 /*                                   Xiaozhi                                  */
 /* -------------------------------------------------------------------------- */
 #include "board/hal_bridge.h"
+#include "board/stackchan_audio.h"
 #include <stackchan/stackchan.h>
 #include <apps/common/common.h>
 #include <assets/assets.h>
@@ -158,6 +159,7 @@ static void _stackchan_update_task(void* param)
             if (!voice_active) continue;
         }
 
+        apply_voice_turn();
         if (voice_active && ++active_tick < active_ui_ticks) {
             LvglLockGuard lock;
             GetStackChan().motion().update();

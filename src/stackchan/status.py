@@ -45,7 +45,8 @@ class Terminal(logging.Formatter):
 def about(info):
     """The parts of self.get_system_info that Home shows."""
     application, board = info.get("application") or {}, info.get("board") or {}
-    return {"firmware": application.get("version"), "board": board.get("name"), "ip": board.get("ip")}
+    version = application.get("display_version") or application.get("version")
+    return {"firmware": version, "board": board.get("name"), "ip": board.get("ip")}
 
 
 def condition(status):

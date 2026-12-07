@@ -20,8 +20,12 @@ private:
 
     void CreateDuplexChannels(gpio_num_t mclk, gpio_num_t bclk, gpio_num_t ws, gpio_num_t dout, gpio_num_t din);
 
-    virtual int Read(int16_t* dest, int samples) override;
     virtual int Write(const int16_t* data, int samples) override;
+
+protected:
+    virtual uint16_t InputSlotMask() const { return input_reference_ ? 0x3 : 0x1; }
+    virtual uint16_t MicrophoneGainMask() const { return ES7210_SEL_MIC1; }
+    int Read(int16_t* dest, int samples) override;
 
 public:
     CoreS3AudioCodec(void* i2c_master_handle, int input_sample_rate, int output_sample_rate,
