@@ -296,7 +296,7 @@
     },
     "realtime": {
       "$ref": "#/$defs/Realtime",
-      "description": "Used without --local.",
+      "description": "Used without --local. Must have an OpenAI API key in .env to use this mode.",
       "title": "OpenAI Realtime"
     },
     "local": {

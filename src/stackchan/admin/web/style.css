@@ -60,7 +60,7 @@ code { font-family: var(--mono); font-size: 0.88em; }
 .small { font-size: 13px; }
 
 /* Text fields show focus on their border rather than an outline. */
-.editor:focus-within, .gate input:focus, .field input:not([type="radio"]):focus, .field select:focus {
+.editor:focus-within, .gate input:focus, .field input:not([type="radio"]):not([type="checkbox"]):focus, .field select:focus {
   outline: none;
   border-color: var(--focus);
   box-shadow: 0 0 0 4px var(--focus-ring);

@@ -120,7 +120,7 @@ class Settings(Section):
                                   {"$schema": {"type": "string"}}))
 
     server: Server = Field(title="Server", description="Applies when the bridge restarts.")
-    realtime: Realtime = Field(title="OpenAI Realtime", description="Used without --local.")
+    realtime: Realtime = Field(title="OpenAI Realtime", description="Used without --local. Must have an OpenAI API key in .env to use this mode.")
     local: Local = Field(title="Local agent", description="Used with --local: a model on an OpenAI-compatible server.")
     speech: Speech = Field(title="Local speech", description="Used with --local: Qwen3-ASR listens, Kokoro speaks.")
     tools: Tools = Field(default_factory=Tools, title="Tools",

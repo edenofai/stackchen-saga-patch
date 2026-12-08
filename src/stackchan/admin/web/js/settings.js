@@ -1,17 +1,26 @@
 // Settings: a form over settings.json, drawn from its JSON schema.
 import { api, failed } from "./api.js";
+import { renderField, renderSection } from "./settings-fields.js";
 import { SAVE_TITLE, app, h, navItem, notice, pageHead, plural, put, showing, subtle, toast } from "./ui.js";
 
 const INTRO = "Configure Stackchan Saga gateway. The server and speech models apply when the bridge restarts.";
-const SEARCH_LABELS = { duckduckgo: "DuckDuckGo", tavily: "Tavily" };
 
 let settings = null;        // { data, schema, etag, restart_needed }
 let settingsError = null;   // why settings.json didn't load, shown on the Settings tab
 let draft = null;           // unsaved settings
 let llm = { url: null, models: [], error: null };  // the model ids the server at local.base_url lists
 const fields = new Map();   // settings path -> { box, message, node } for showing errors and redrawing a field
+let stopSpy = null;         // detaches the sidebar scroll-spy when settings re-renders or closes
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+function countChanges(a, b) {
+  if (same(a, b)) return 0;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) || Array.isArray(b)) return 1;
+  let total = 0;
+  for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) total += countChanges(a[key], b[key]);
+  return total;
+}
 
 export async function load() {
   loadSettings(await api("/admin/api/settings"));
@@ -34,7 +43,9 @@ async function relist() {
     if (!(await listModels())) return;
   } catch (error) { failed(error); return; }
   const entry = fields.get("local.model");
-  if (entry && showing("settings")) entry.box.replaceWith(field(["local", "model"], entry.node, draft.local.model));
+  if (entry && showing("settings")) {
+    entry.box.replaceWith(renderField(["local", "model"], entry.node, draft.local.model, fieldContext(), entry.layout));
+  }
 }
 
 // A settings.json that doesn't load closes only the Settings tab, so Home can still show what went wrong.
@@ -64,146 +75,116 @@ function setValue(path, value) {
   updateSaveBar();
 }
 
+const fieldContext = () => ({
+  resolve, draftAt, setValue, llm,
+  register: (key, entry) => fields.set(key, entry),
+  tavilyAvailable: Boolean(settings?.tavily_available),
+  onBaseUrlChange: relist,
+});
+
+function bindScrollSpy(sections) {
+  stopSpy?.();
+  if (!sections.length) return;
+  let activeKey = null, lockedUntil = 0, frame = 0;
+
+  const setActive = (key) => {
+    if (key === activeKey) return;
+    activeKey = key;
+    for (const { key: id, button } of sections) {
+      const current = id === key;
+      button.classList.toggle("active", current);
+      if (current) button.setAttribute("aria-current", "location"); else button.removeAttribute("aria-current");
+    }
+  };
+  const sync = () => {
+    frame = 0;
+    if (!showing("settings")) { stopSpy?.(); return; }
+    if (performance.now() < lockedUntil) return;
+    if (window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 24) {
+      setActive(sections.at(-1).key);
+      return;
+    }
+    let chosen = sections[0].key;
+    for (const { key, card } of sections) if (card.getBoundingClientRect().top <= 132) chosen = key;
+    setActive(chosen);
+  };
+  const onScroll = () => { if (!frame) frame = requestAnimationFrame(sync); };
+  const unlock = () => { lockedUntil = 0; };
+  window.addEventListener("scroll", onScroll, { passive: true });
+  window.addEventListener("wheel", unlock, { passive: true });
+  window.addEventListener("touchstart", unlock, { passive: true });
+  stopSpy = () => {
+    if (frame) cancelAnimationFrame(frame);
+    window.removeEventListener("scroll", onScroll);
+    window.removeEventListener("wheel", unlock);
+    window.removeEventListener("touchstart", unlock);
+    stopSpy = null;
+  };
+  setActive(sections[0].key);
+  return (key) => { lockedUntil = performance.now() + 500; setActive(key); };
+}
+
 export function render() {
   if (!showing("settings")) return;
+  stopSpy?.();
   fields.clear();
   if (!settings) {
     put(app, pageHead("Settings", INTRO),
       notice("error", settingsError, { actions: [subtle("Try again", reload)] }));
     return;
   }
+  const ctx = fieldContext();
+  let jumpTo = () => {};
   const sections = Object.entries(settings.schema.properties)
     .filter(([key]) => !key.startsWith("$"))
     .map(([key, raw]) => {
       const node = resolve(raw);
-      const card = section([key], node);
-      const open = () => { card.open = true; card.scrollIntoView({ block: "start" }); };
-      return { card, item: navItem(key, node.title || key, open) };
+      const card = renderSection([key], node, ctx);
+      const item = navItem(key, node.title || key, () => {
+        card.open = true;
+        jumpTo(key);
+        card.scrollIntoView({ block: "start" });
+      });
+      return { key, card, item, button: item.querySelector("button") };
     });
-  const index = h("nav", { class: "card side", "aria-label": "Settings sections" },
-    h("h3", {}, "settings.json"), h("ul", {}, sections.map(({ item }) => item)));
+  const index = h("nav", { class: "card side settings-side", "aria-label": "Settings sections" },
+    h("h3", {}, "Sections"),
+    h("ul", {}, sections.map(({ item }) => item)),
+    h("p", { class: "side-foot" }, h("code", {}, "settings.json")));
   put(app,
     pageHead("Settings", INTRO),
-    h("div", { class: "split settings" }, index, h("div", {},
+    h("div", { class: "split settings" }, index, h("div", { class: "settings-main" },
       h("div", { id: "settings-banner" }),
       sections.map(({ card }) => card))),
-    h("div", { class: "savebar" }, h("div", { class: "savebar-inner" },
-      h("span", { class: "state", id: "save-state" }),
-      h("button", { type: "button", class: "btn", id: "settings-revert", onclick: revert }, "Revert"),
-      h("button", { type: "button", class: "btn primary", id: "settings-save", onclick: () => save(),
-                    title: SAVE_TITLE }, "Save settings"))));
+    h("div", { class: "savebar" },
+      h("div", { class: "savebar-shell" },
+        h("div", { class: "savebar-dock", id: "savebar-dock" },
+          h("span", { class: "state", id: "save-state" }),
+          h("div", { class: "savebar-actions" },
+            h("button", { type: "button", class: "btn", id: "settings-revert", onclick: revert }, "Revert"),
+            h("button", { type: "button", class: "btn primary", id: "settings-save", onclick: () => save(),
+                          title: SAVE_TITLE }, "Save settings"))))));
+  jumpTo = bindScrollSpy(sections) || jumpTo;
   renderBanner();
   updateSaveBar();
   relist();  // the base URL may name another server since the last list, or its server may have started
-}
-
-function children(path, node) {
-  const value = draftAt(path);
-  return h("div", { class: "fields" }, Object.entries(node.properties).map(([key, child]) => {
-    const resolved = resolve(child);
-    return resolved.type === "object" && resolved.properties
-      ? subsection([...path, key], resolved)
-      : field([...path, key], resolved, value[key]);
-  }));
-}
-
-function section(path, node) {
-  const message = h("p", { class: "error", hidden: true });
-  const box = h("details", { class: "card section", open: true },
-    h("summary", {}, h("span", { class: "chev", "aria-hidden": "true" }),
-      h("span", { class: "section-title" }, h("h2", {}, node.title || path.at(-1)),
-        node.description ? h("p", {}, node.description) : null)),
-    h("div", { class: "section-body" }, message, children(path, node)));
-  fields.set(path.join("."), { box, message });
-  return box;
-}
-
-function subsection(path, node) {
-  const id = `s-${path.join("-")}`;
-  const message = h("p", { class: "error", hidden: true });
-  const box = h("div", { class: "subsection", role: "group", "aria-labelledby": id },
-    h("div", { class: "subsection-head" }, h("h3", { id }, node.title || path.at(-1)),
-      node.description ? h("p", {}, node.description) : null),
-    message,
-    children(path, node));
-  fields.set(path.join("."), { box, message });
-  return box;
-}
-
-// A dropdown's options: the server's models for the local model, else the schema's enum or examples. The saved value
-// stays selectable when the list lacks it, so opening the page never changes a setting.
-function choices(key, node, value) {
-  let options;
-  if (key === "local.model") {
-    options = llm.models.map((id) => ({ value: id, label: id }));
-  } else if (key === "local.web_search" && node.enum) {
-    options = node.enum.map((option) => {
-      const disabled = option === "tavily" && !settings.tavily_available;
-      const name = SEARCH_LABELS[option] || option;
-      return { value: option, label: disabled ? `${name} (requires TAVILY_API_KEY in .env)` : name, disabled };
-    });
-  } else if (node.enum || node.examples) {
-    options = (node.enum || node.examples).map((option) => ({ value: option, label: option }));
-  } else {
-    return null;
-  }
-  if (!options.some((option) => option.value === value)) options.unshift({ value, label: `${value} (not listed)` });
-  return options;
-}
-
-function field(path, node, value) {
-  const id = `f-${path.join("-")}`;
-  const key = path.join(".");
-  const title = node.title || path.at(-1);
-  const options = choices(key, node, value);
-  const noteText = key === "local.model" ? llm.error
-    : key === "local.web_search" && value === "tavily" && !settings.tavily_available
-      ? "TAVILY_API_KEY is not set in .env. Using DuckDuckGo until you add it or switch to DuckDuckGo."
-    : null;
-  const note = noteText ? h("p", { class: "help warn" }, noteText) : null;
-  let control;
-  if (options) {
-    control = h("select", { id, onchange: (event) => {
-      setValue(path, event.target.value);
-      if (key === "local.web_search" && note) note.hidden = event.target.value !== "tavily";
-    } }, options.map((option) => h("option", { value: option.value, selected: option.value === value,
-                                               disabled: option.disabled }, option.label)));
-  } else if (node.type === "boolean") {
-    control = h("div", { role: "radiogroup", "aria-labelledby": id },
-      [true, false].map((choice) => h("label", {},
-        h("input", { type: "radio", name: key, value: String(choice), checked: value === choice,
-                     onchange: () => setValue(path, choice) }), choice ? "Yes" : "No")));
-  } else if (node.type === "integer") {
-    control = h("input", { id, type: "number", step: "1", inputmode: "numeric", min: node.minimum, max: node.maximum,
-                           value: value ?? "",
-                           oninput: (event) => setValue(path, event.target.value === "" ? null : Number(event.target.value)) });
-  } else {
-    control = h("input", { id, type: "text", value: value ?? "", spellcheck: "false", autocomplete: "off",
-                           oninput: (event) => setValue(path, event.target.value),
-                           onchange: key === "local.base_url" ? relist : null });
-  }
-  const message = h("p", { class: "error", hidden: true });
-  const box = h("div", { class: "field" },
-    h("div", { class: "field-text" },
-      node.type === "boolean" ? h("span", { id }, title) : h("label", { for: id }, title),
-      node.description ? h("p", { class: "help" }, node.description) : null),
-    h("div", { class: "field-control" }, control, note, message));
-  fields.set(key, { box, message, node });
-  return box;
 }
 
 // justSaved: say when the saved settings apply, until the next edit redraws the bar.
 function updateSaveBar(justSaved = false) {
   const status = document.getElementById("save-state");
   if (!status) return;
-  const changed = dirty();
-  for (const button of app.querySelectorAll(".item")) {
+  const changes = countChanges(draft, settings.data);
+  const changed = changes > 0;
+  for (const button of app.querySelectorAll(".settings-side .item")) {
     const key = button.dataset.key;
     button.classList.toggle("dirty", !same(draft[key], settings.data[key]));
   }
-  status.textContent = changed ? "Unsaved changes" : settings.restart_needed ? "Saved · restart the bridge to apply"
+  status.textContent = changed ? plural(changes, "unsaved change")
+    : settings.restart_needed ? "Saved · restart the bridge to apply"
     : justSaved ? "Saved · StackChan uses it from the next conversation" : "No unsaved changes";
-  status.classList.toggle("dirty", changed);
+  status.className = `state${changed ? " dirty" : settings.restart_needed ? " warn" : justSaved ? " ok" : ""}`;
+  document.getElementById("savebar-dock")?.classList.toggle("dirty", changed);
   document.getElementById("settings-save").disabled = !changed;
   document.getElementById("settings-revert").disabled = !changed;
 }
@@ -219,6 +200,13 @@ function renderBanner(extra) {
       : null);
 }
 
+function syncSectionErrors() {
+  for (const button of app.querySelectorAll(".settings-side .item")) {
+    const entry = fields.get(button.dataset.key);
+    button.classList.toggle("invalid", Boolean(entry?.box.classList.contains("invalid")));
+  }
+}
+
 function clearOne({ box, message }) {
   box.classList.remove("invalid");
   message.hidden = true;
@@ -226,13 +214,19 @@ function clearOne({ box, message }) {
 }
 
 function clearError(path) {
-  for (let length = path.length; length > 0; length--) {
+  const leaf = fields.get(path.join("."));
+  if (leaf && leaf.box.classList.contains("invalid")) clearOne(leaf);
+  for (let length = path.length - 1; length > 0; length--) {
     const entry = fields.get(path.slice(0, length).join("."));
-    if (entry && entry.box.classList.contains("invalid")) clearOne(entry);
+    if (entry && entry.box.classList.contains("invalid") && !entry.box.querySelector(".field.invalid")) clearOne(entry);
   }
+  syncSectionErrors();
 }
 
-const clearErrors = () => fields.forEach(clearOne);  // sections are in fields too, so this clears their marks
+function clearErrors() {
+  fields.forEach(clearOne);  // sections are in fields too, so this clears their marks
+  syncSectionErrors();
+}
 
 function showErrors(errors) {
   clearErrors();
@@ -250,6 +244,7 @@ function showErrors(errors) {
     if (card) { card.open = true; card.classList.add("invalid"); }
     first = first || entry.box;
   }
+  syncSectionErrors();
   renderBanner(notice("error", `Not saved: ${plural(errors.length, "problem")} to fix.`, { items: unplaced }));
   if (first) first.scrollIntoView({ block: "center" });
 }
