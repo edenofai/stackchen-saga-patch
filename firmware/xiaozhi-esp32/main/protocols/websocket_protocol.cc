@@ -1,6 +1,7 @@
 #include "websocket_protocol.h"
 #include "application.h"
 #include "board.h"
+#include "display.h"
 #include "settings.h"
 #include "system_info.h"
 
@@ -175,11 +176,32 @@ bool WebsocketProtocol::OpenAudioChannel() {
     });
 
     ESP_LOGI(TAG, "Connecting to websocket server: %s with version: %d", url.c_str(), version_);
-    if (auto connected = websocket_->Connect(url.c_str()); !connected) {
-        ESP_LOGE(TAG, "Failed to connect to websocket server: %s",
-                 connected.error().ToString().c_str());
-        SetError(Lang::Strings::SERVER_NOT_CONNECTED, url);
-        return false;
+    // The bridge can be out of reach for a while: its host waking, Wi-Fi leaving power save, a
+    // restart. This blocks the main loop, so taps wait until it returns: up to about 85 s when
+    // the bridge stays unreachable (four 10 s connect timeouts plus the waits).
+    const int kRetries = std::size(kBridgeRetryDelaysSec);
+    auto display = Board::GetInstance().GetDisplay();
+    int retry = 0;
+    for (;; ++retry) {
+        auto connected = websocket_->Connect(url.c_str());
+        if (connected) {
+            break;
+        }
+        ESP_LOGE(TAG, "Failed to connect to websocket server (retries used: %d/%d): %s", retry,
+                 kRetries, connected.error().ToString().c_str());
+        if (retry == kRetries) {
+            SetError(Lang::Strings::SERVER_NOT_CONNECTED, url);
+            return false;
+        }
+        const int delay_sec = kBridgeRetryDelaysSec[retry];
+        char notice[96];
+        snprintf(notice, sizeof(notice), Lang::Strings::BRIDGE_RETRY, retry + 1, kRetries,
+                 delay_sec);
+        display->SetChatMessage("system", notice);
+        vTaskDelay(pdMS_TO_TICKS(delay_sec * 1000));
+    }
+    if (retry > 0) {
+        display->SetChatMessage("system", "");  // the listening state does not clear the notice
     }
 
     // Send hello message to describe the client

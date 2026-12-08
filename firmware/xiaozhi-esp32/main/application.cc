@@ -445,10 +445,11 @@ void Application::CheckAssetsVersion() {
 }
 
 void Application::CheckNewVersion() {
-    const int MAX_RETRY = 10;
+    // Saga: the retries a voice connection gets, then voice starts on the saved bridge settings.
+    // Upstream's ten took about 85 minutes of backoff, with voice unavailable throughout.
+    const int MAX_RETRY = std::size(kBridgeRetryDelaysSec);
     int retry_count = 0;
     int challenge_rounds = 0;
-    int retry_delay = 10;  // Initial retry delay in seconds
 
     auto& board = Board::GetInstance();
     while (true) {
@@ -457,11 +458,11 @@ void Application::CheckNewVersion() {
 
         auto check = ota_->CheckVersion();
         if (!check) {
-            retry_count++;
             if (retry_count >= MAX_RETRY) {
                 ESP_LOGE(TAG, "Too many retries, exit version check");
                 return;
             }
+            const int retry_delay = kBridgeRetryDelaysSec[retry_count++];
 
             const auto& err = check.error();
             char error_message[160];
@@ -490,11 +491,9 @@ void Application::CheckNewVersion() {
                     break;
                 }
             }
-            retry_delay *= 2;  // Double the retry delay
             continue;
         }
         retry_count = 0;
-        retry_delay = 10;  // Reset retry delay
 
         if (ota_->HasNewVersion()) {
             ESP_LOGI(TAG, "Skipping startup firmware update to %s. Use Setup to update manually.",
@@ -544,8 +543,13 @@ void Application::InitializeProtocol() {
     } else if (ota_->HasWebsocketConfig()) {
         protocol_ = std::make_unique<WebsocketProtocol>();
     } else {
-        ESP_LOGW(TAG, "No protocol specified in the OTA config, using MQTT");
-        protocol_ = std::make_unique<MqttProtocol>();
+        // Saga: the gateway did not answer this boot, so use the bridge settings an earlier boot
+        // saved. The upstream MQTT fallback reaches the stock cloud on a robot that once ran stock
+        // firmware, because its MQTT settings are still saved.
+        // ESP_LOGW(TAG, "No protocol specified in the OTA config, using MQTT");
+        // protocol_ = std::make_unique<MqttProtocol>();
+        ESP_LOGW(TAG, "No gateway config, using the saved WebSocket settings");
+        protocol_ = std::make_unique<WebsocketProtocol>();
     }
 
     protocol_->OnConnected([this]() { DismissAlert(); });

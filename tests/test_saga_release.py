@@ -35,6 +35,34 @@ class SagaReleaseTest(unittest.TestCase):
         self.assertIn("protocol_->SendWakeWordDetected(wake_word);", compiled)
         self.assertNotIn("play_popup_on_listening_", compiled)
 
+    def test_bridge_connect_retries_before_reporting_the_error(self):
+        protocol = (XIAOZHI / "protocols/websocket_protocol.cc").read_text()
+        opening = protocol.split("bool WebsocketProtocol::OpenAudioChannel()", 1)[1].split("\n}", 1)[0]
+        self.assertIn("inline constexpr int kBridgeRetryDelaysSec[] = {5, 10, 30};",
+                      (XIAOZHI / "protocols/protocol.h").read_text())
+        self.assertIn("const int kRetries = std::size(kBridgeRetryDelaysSec);", opening)
+        retry = opening.split("for (;; ++retry) {", 1)[1].split("\n    }", 1)[0]
+        self.assertIn("websocket_->Connect(", retry)
+        # Only the failure after the last retry raises the error; earlier ones show the notice and wait.
+        self.assertEqual(opening.count("SetError(Lang::Strings::SERVER_NOT_CONNECTED"), 1)
+        last = retry.index("if (retry == kRetries) {")
+        self.assertLess(last, retry.index("SetError(Lang::Strings::SERVER_NOT_CONNECTED, url);"))
+        self.assertLess(retry.index("return false;"), retry.index("Lang::Strings::BRIDGE_RETRY"))
+        self.assertIn("vTaskDelay(pdMS_TO_TICKS(delay_sec * 1000));", retry)
+        strings = json.loads((XIAOZHI / "assets/locales/en-US/language.json").read_text())["strings"]
+        self.assertEqual(strings["BRIDGE_RETRY"].count("%d"), 3)  # retry, retries, seconds
+
+    def test_boot_without_the_gateway_uses_the_saved_bridge_settings(self):
+        app = (XIAOZHI / "application.cc").read_text()
+        startup = app.split("void Application::CheckNewVersion() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("const int MAX_RETRY = std::size(kBridgeRetryDelaysSec);", startup)
+        self.assertIn("const int retry_delay = kBridgeRetryDelaysSec[retry_count++];", startup)
+        self.assertNotIn("retry_delay *= 2", startup)
+        choice = app.split("void Application::InitializeProtocol() {", 1)[1].split("protocol_->OnConnected(", 1)[0]
+        compiled = "\n".join(line for line in choice.splitlines() if not line.lstrip().startswith("//"))
+        self.assertEqual(compiled.count("std::make_unique<MqttProtocol>()"), 1)  # only when the gateway asks
+        self.assertIn("std::make_unique<WebsocketProtocol>()", compiled.rsplit("} else {", 1)[1])
+
     def test_preserves_mouth_animation_for_plain_notifications(self):
         display = " ".join((BOARD / "hal/board/stackchan_display.cc").read_text().split())
         self.assertIn("speaking && (Application::GetInstance().GetDeviceState() == kDeviceStateNotifying || "

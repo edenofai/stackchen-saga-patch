@@ -7,6 +7,10 @@
 #include <string>
 #include <vector>
 
+// Saga: seconds to wait before each retry of an unreachable bridge, at boot and when a voice
+// session opens. After the last retry fails the robot stops trying and shows the error.
+inline constexpr int kBridgeRetryDelaysSec[] = {5, 10, 30};
+
 struct AudioStreamPacket {
     int sample_rate = 0;
     int frame_duration = 0;
