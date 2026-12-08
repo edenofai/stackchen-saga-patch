@@ -15,7 +15,6 @@ from .vad import RATE as MIC_RATE
 
 
 ASR, TTS = settings.speech.asr, settings.speech.tts  # loaded once, so a change waits for a restart
-KOKORO_LANGUAGES = {"mandarin": "z", "spanish": "e", "french": "f", "italian": "i", "portuguese": "p"}
 
 
 def local_model(repo, root):
@@ -26,6 +25,12 @@ def local_model(repo, root):
         logging.info("Downloading %s to %s", repo, path)
         snapshot_download(repo, local_dir=path, ignore_patterns=["samples/*", "*.pt", "*.wav", "*.md"])
     return path
+
+
+def kokoro_voice(text, language):
+    """Pick the voice, and with it Kokoro's G2P, from the reply text, else the language the user spoke, else English."""
+    voices = settings.speech.voices.model_dump()  # language name -> Kokoro voice, as saved now
+    return voices["mandarin"] if HAN.search(text) else voices.get(language, voices["english"])
 
 
 def loudness(audio):
@@ -86,14 +91,11 @@ class Speech:
     def _synthesize(self, text, language, mouth_cues=True):
         import mlx.core as mx
 
-        voice = settings.speech.voice
-        # Keep Kokoro's pronunciation rules independent of the selected voice.
-        english = "b" if voice.startswith("b") else "a"
-        lang_code = "z" if HAN.search(text) else KOKORO_LANGUAGES.get(language, english)
+        voice = kokoro_voice(text, language)
         audio, cues = [], []
         try:
             # tts.generate() runs this same pipeline but drops the durations lip-sync needs.
-            for part in self.tts._get_pipeline(lang_code)(text, voice=voice):
+            for part in self.tts._get_pipeline(voice[0])(text, voice=voice):
                 sound = np.clip(np.asarray(part.audio[0], np.float32), -1, 1)
                 audio.append(sound)
                 if mouth_cues:

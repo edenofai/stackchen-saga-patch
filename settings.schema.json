@@ -125,69 +125,22 @@
           "title": "Speech synthesis (TTS)",
           "type": "string"
         },
-        "voice": {
-          "description": "The Kokoro voice StackChan uses for every reply.",
-          "examples": [
-            "af_alloy",
-            "af_aoede",
-            "af_bella",
-            "af_heart",
-            "af_jessica",
-            "af_kore",
-            "af_nicole",
-            "af_nova",
-            "af_river",
-            "af_sarah",
-            "af_sky",
-            "am_adam",
-            "am_echo",
-            "am_eric",
-            "am_fenrir",
-            "am_liam",
-            "am_michael",
-            "am_onyx",
-            "am_puck",
-            "am_santa",
-            "bf_alice",
-            "bf_emma",
-            "bf_isabella",
-            "bf_lily",
-            "bm_daniel",
-            "bm_fable",
-            "bm_george",
-            "bm_lewis",
-            "zf_xiaobei",
-            "zf_xiaoni",
-            "zf_xiaoxiao",
-            "zf_xiaoyi",
-            "zm_yunjian",
-            "zm_yunxi",
-            "zm_yunxia",
-            "zm_yunyang",
-            "ef_dora",
-            "em_alex",
-            "em_santa",
-            "ff_siwis",
-            "if_sara",
-            "im_nicola",
-            "pf_dora",
-            "pm_alex",
-            "pm_santa"
-          ],
-          "title": "Voice",
-          "type": "string"
-        },
         "show_speech_bubble": {
           "default": false,
           "description": "Display sentences on the screen as Stackchan speaks.",
           "title": "Show speech bubble",
           "type": "boolean"
+        },
+        "voices": {
+          "$ref": "#/$defs/Voices",
+          "description": "The Kokoro voice for each language Qwen3-ASR hears.",
+          "title": "Voice by language"
         }
       },
       "required": [
         "asr",
         "tts",
-        "voice"
+        "voices"
       ],
       "title": "Speech",
       "type": "object"
@@ -233,6 +186,104 @@
         }
       },
       "title": "Tools",
+      "type": "object"
+    },
+    "Voices": {
+      "additionalProperties": false,
+      "properties": {
+        "english": {
+          "description": "Also speaks every language without a row here.",
+          "examples": [
+            "af_alloy",
+            "af_aoede",
+            "af_bella",
+            "af_heart",
+            "af_jessica",
+            "af_kore",
+            "af_nicole",
+            "af_nova",
+            "af_river",
+            "af_sarah",
+            "af_sky",
+            "am_adam",
+            "am_echo",
+            "am_eric",
+            "am_fenrir",
+            "am_liam",
+            "am_michael",
+            "am_onyx",
+            "am_puck",
+            "am_santa",
+            "bf_alice",
+            "bf_emma",
+            "bf_isabella",
+            "bf_lily",
+            "bm_daniel",
+            "bm_fable",
+            "bm_george",
+            "bm_lewis"
+          ],
+          "title": "English",
+          "type": "string"
+        },
+        "mandarin": {
+          "description": "Speaks every reply that contains Chinese characters.",
+          "examples": [
+            "zf_xiaobei",
+            "zf_xiaoni",
+            "zf_xiaoxiao",
+            "zf_xiaoyi",
+            "zm_yunjian",
+            "zm_yunxi",
+            "zm_yunxia",
+            "zm_yunyang"
+          ],
+          "title": "Mandarin",
+          "type": "string"
+        },
+        "spanish": {
+          "examples": [
+            "ef_dora",
+            "em_alex",
+            "em_santa"
+          ],
+          "title": "Spanish",
+          "type": "string"
+        },
+        "french": {
+          "examples": [
+            "ff_siwis"
+          ],
+          "title": "French",
+          "type": "string"
+        },
+        "italian": {
+          "examples": [
+            "if_sara",
+            "im_nicola"
+          ],
+          "title": "Italian",
+          "type": "string"
+        },
+        "portuguese": {
+          "examples": [
+            "pf_dora",
+            "pm_alex",
+            "pm_santa"
+          ],
+          "title": "Portuguese",
+          "type": "string"
+        }
+      },
+      "required": [
+        "english",
+        "mandarin",
+        "spanish",
+        "french",
+        "italian",
+        "portuguese"
+      ],
+      "title": "Voices",
       "type": "object"
     }
   },

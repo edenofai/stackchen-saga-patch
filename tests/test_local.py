@@ -21,7 +21,7 @@ from stackchan.local import Local
 from stackchan.sentences import Sentences
 from stackchan.server import make_app
 from stackchan.settings import settings
-from stackchan.speech import Speech
+from stackchan.speech import kokoro_voice
 from stackchan.tools import HEAD, NATIVE_GESTURES
 from stackchan.vad import Endpointer, FRAME_BYTES as VAD_FRAME
 from support import make_prompts
@@ -749,25 +749,15 @@ class PartsTest(unittest.TestCase):
                          ["It is 18.8 degrees Celsius (65 degrees Fahrenheit) today.", "Turn 90 degrees left."])
         self.assertEqual(Sentences().feed("上海今天18°C。"), ["上海今天18摄氏度。"])
 
-    def test_kokoro_uses_the_saved_voice_across_languages(self):
-        speech = Speech(settings.path("models"))
-        self.addCleanup(speech.pool.shutdown)
-        speech.tts = mock.Mock()
-        pipeline = speech.tts._get_pipeline.return_value
-        pipeline.return_value = ()
-        mx = mock.Mock()
-        with mock.patch.dict("sys.modules", {"mlx": mock.Mock(core=mx), "mlx.core": mx}):
-            with mock.patch.object(settings.speech, "voice", "af_bella"):
-                for text, heard, lang_code in [("Hello", "english", "a"), ("你好", "english", "z"),
-                                               ("OK", "chinese", "a"), ("Hola", "spanish", "e"),
-                                               ("Hallo", "german", "a")]:
-                    speech._synthesize(text, heard)
-                    speech.tts._get_pipeline.assert_called_with(lang_code)
-                    pipeline.assert_called_with(text, voice="af_bella")
-            with mock.patch.object(settings.speech, "voice", "bf_emma"):
-                speech._synthesize("Hello", "english")
-                speech.tts._get_pipeline.assert_called_with("b")
-                pipeline.assert_called_with("Hello", voice="bf_emma")
+    def test_kokoro_voice(self):
+        self.assertEqual(kokoro_voice("Hello", "english"), "af_bella")
+        self.assertEqual(kokoro_voice("你好", "english"), "zf_xiaobei")
+        self.assertEqual(kokoro_voice("OK", "chinese"), "af_bella")
+        self.assertEqual(kokoro_voice("Hola", "spanish"), "ef_dora")
+        self.assertEqual(kokoro_voice("Hallo", "german"), "af_bella")
+        voices = settings.speech.voices.model_copy(update={"english": "af_heart"})
+        with mock.patch.object(settings, "speech", settings.speech.model_copy(update={"voices": voices})):
+            self.assertEqual(kokoro_voice("Hello", "english"), "af_heart")  # a saved voice speaks the next sentence
 
     def test_endpointer(self):
         vad = Endpointer()
