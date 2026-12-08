@@ -1,4 +1,4 @@
-# Build and install 1.6.2 Saga patch v0.2
+# Build and install Saga firmware
 
 Saga targets the M5Stack StackChan ESP32-S3. Use ESP-IDF 6.1 and run the following commands from `firmware/`. The dependency script installs the component versions in `repos.json`. [ESP-IDF setup](https://docs.espressif.com/projects/esp-idf/en/v6.1/esp32s3/index.html)
 
@@ -23,7 +23,7 @@ Back up the flash and identify the active OTA slot. Write the verified `build/st
 
 ## Run the firmware tests
 
-After fetching dependencies, run the gesture, motion math, voice direction, lip-sync, and battery tests on your computer.
+After fetching dependencies, run the gesture, motion math, lip-sync, and battery tests on your computer.
 
 ```sh
 cmake -S tests -B build/host-tests

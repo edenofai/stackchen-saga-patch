@@ -40,8 +40,3 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../components/smooth_ui_toolkit/CMakeList
     target_link_libraries(head_gesture_test PRIVATE smooth_ui_toolkit Threads::Threads)
     add_test(NAME head_gesture_test COMMAND head_gesture_test)
 endif()
-
-add_executable(voice_turn_test voice_turn_test.cpp ../main/stackchan/audio/voice_turn.cpp)
-target_include_directories(voice_turn_test PRIVATE ../main)
-target_compile_features(voice_turn_test PRIVATE cxx_std_17)
-add_test(NAME voice_turn_test COMMAND voice_turn_test)

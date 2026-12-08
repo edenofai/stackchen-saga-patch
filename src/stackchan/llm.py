@@ -20,6 +20,5 @@ async def models(base_url):
             async with http.get(f"{base_url.rstrip('/')}/models") as response:
                 response.raise_for_status()
                 return [model["id"] for model in (await response.json())["data"]]
-    
     except (ClientError, TimeoutError, ValueError, KeyError, TypeError):
         return None

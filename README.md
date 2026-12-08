@@ -102,9 +102,8 @@ Secrets stay in `.env`. Set `STACKCHAN_SETTINGS` to load a settings file from so
 
 ![StackChan turns toward a red origami crane on a lamp-lit workbench.](docs/banners/saga-firmware.webp)
 
-**1.6.2 Saga patch v0.2** is based on M5Stack StackChan firmware 1.6.2. This repository builds it directly from [the firmware source](firmware/).
+Saga upgrades M5Stack StackChan 1.6.2. This repository builds it directly from [the firmware source](firmware/).
 
-- **Turns toward speech.** While AI.AGENT is listening, StackChan uses its two microphones to turn once as you start speaking. It rearms after its reply and holds still for centered or uncertain speech.
 - **Improved movement.** Stackchan moves so much faster and smooth. Plus a gentle nod for “yes,” a graceful head shake for “absolutely not.”
 - **A new expression set.** StackChan grins, sulks, and glances away when you give it something to think about.
 - **Better Lipsync.** Ask StackChan to say “banana” and watch its little mouth form the word.
@@ -116,7 +115,7 @@ Secrets stay in `.env`. Set `STACKCHAN_SETTINGS` to load a settings file from so
 
 Start in this repository. The [firmware build guide](firmware/README.md) covers fetching dependencies, building with ESP-IDF 6.1, verifying the exact image, and installing it on the robot.
 
-If you maintain a separate M5Stack checkout at `0808a479`, you can apply the [generated Saga patch](patches/stackchan-v1.6.2-saga-v0.2.patch) at its root before fetching dependencies.
+If you maintain a separate M5Stack checkout at `0808a479`, you can apply the [generated Saga patch](patches/stackchan-v1.6.2-saga.patch) at its root before fetching dependencies.
 
 On hardware, we verified the flashed image by reading it back. StackChan negotiated lip-sync, played English and Mandarin replies with mouth cues, and returned to listening after each phrase. Earlier hardware checks covered skipping a forced update at startup, nodding, shaking the head, and sending a 320 × 240 photo to the Mac.
 
@@ -132,7 +131,7 @@ Run the bridge tests on an Apple Silicon Mac without a robot, models, or API cre
 uv run --locked --extra local python -m unittest discover -s tests -v
 ```
 
-Run the firmware host tests from this repository. They cover head gestures, motion math, voice direction, lip-sync, and battery warnings.
+Run all four firmware host tests from this repository. They cover head gestures, motion math, lip-sync, and battery warnings.
 
 ```sh
 python3 firmware/fetch_repos.py

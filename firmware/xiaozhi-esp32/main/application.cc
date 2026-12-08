@@ -98,9 +98,6 @@ void Application::Initialize() {
 
     // Add state change listeners
     state_machine_.AddStateChangeListener([this](DeviceState old_state, DeviceState new_state) {
-        // Retire pending work before the next listening interval can use it.
-        if (old_state == kDeviceStateListening)
-            ++listening_sequence_;
         xEventGroupSetBits(event_group_, MAIN_EVENT_STATE_CHANGED);
     });
 
