@@ -11,7 +11,7 @@ from .. import llm
 from ..prompts import REGISTRY
 from ..settings import Conflict, Invalid, SettingsFile, schema, settings, validate
 from ..status import Log, row
-from ..tools import system_prompt, tool_specs
+from ..tools import ALL_DEVICE_TOOLS, system_prompt, tool_specs
 
 
 WEB = Path(__file__).with_name("web")
@@ -103,12 +103,12 @@ class Admin:
             return problem(400, "backend must be local or realtime")
         enabled = self.running.tools
         search = request.query["search"] == "1" if "search" in request.query else enabled.search_web
-        preview_tools = enabled if search == enabled.search_web else enabled.model_copy(update={"search_web": search})
+        preview_tools = enabled.model_copy(update={"search_web": search})
         self.prompts.reload()
         return web.json_response({
             "backend": backend, "search": search,
             "system": system_prompt(self.prompts, search, spoken=backend == "local", enabled=preview_tools),
-            "tools": tool_specs(search=search, enabled=preview_tools),
+            "tools": tool_specs(search=search, device_tools=ALL_DEVICE_TOOLS, enabled=preview_tools),
         })
 
     async def read_settings(self, request):

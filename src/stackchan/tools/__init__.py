@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import Awaitable, Callable, Collection
-from typing import Any, cast
+from typing import Any
 
 from langchain_core.tools import BaseTool
 from pydantic import ValidationError
@@ -32,15 +32,7 @@ REGISTRY: tuple[ToolEntry, ...] = (
               device_tool=CAMERA, instructions=CAMERA_INSTRUCTIONS, prompt_order=20),
 )
 
-_BY_NAME: dict[str, ToolEntry] = {entry.name: entry for entry in REGISTRY}
-_PROMPT_ENTRIES: tuple[ToolEntry, ...] = tuple(
-    entry for entry in sorted(REGISTRY, key=lambda e: e.prompt_order) if entry.instructions
-)
-# Tool JSON schemas depend only on name, docstring, and args_schema; precompute them once at import time.
-_SCHEMAS: dict[str, dict] = {
-    entry.name: tool_schema(entry.factory(cast(ToolContext, None)))
-    for entry in REGISTRY
-}
+# What a fully equipped robot reports; the Admin preview has no connected robot to ask.
 ALL_DEVICE_TOOLS: frozenset[str] = frozenset(
     entry.device_tool for entry in REGISTRY if entry.device_tool is not None
 )
@@ -62,27 +54,23 @@ def _is_active(entry: ToolEntry, *, search: bool, device_tools: Collection[str],
 
 def system_prompt(prompts: Any, search: bool, spoken: bool = False, enabled: Tools | None = None) -> str:
     """The personality, then guidance for enabled tools; spoken adds the plain-speech rule a synthesizer needs."""
-    active = enabled or Tools()
+    active_settings = enabled or Tools()
     guides = [
         entry.instructions
-        for entry in _PROMPT_ENTRIES
-        if entry.instructions and _is_enabled(entry, active) and (not entry.needs_search or search)
+        for entry in sorted(REGISTRY, key=lambda e: e.prompt_order)
+        if entry.instructions and _is_enabled(entry, active_settings) and (not entry.needs_search or search)
     ]
     return "\n\n".join([prompts["personality"], *guides, *([prompts["system/spoken"]] if spoken else [])])
 
 
-def tool_specs(
-    *,
-    search: bool,
-    device_tools: Collection[str] = ALL_DEVICE_TOOLS,
-    enabled: Tools | None = None,
-) -> list[dict]:
-    """OpenAI function schemas for tools enabled by settings and supported by the robot."""
-    active = enabled or Tools()
+def tool_specs(*, search: bool, device_tools: Collection[str], enabled: Tools) -> list[dict]:
+    """OpenAI function schemas for the tools a robot reporting device_tools would be offered, without a session."""
+    # Factories only read ctx when their tool is invoked, so schema export needs no live device.
+    no_ctx: Any = None
     return [
-        _SCHEMAS[entry.name]
+        tool_schema(entry.factory(no_ctx))
         for entry in REGISTRY
-        if _is_active(entry, search=search, device_tools=device_tools, enabled=active)
+        if _is_active(entry, search=search, device_tools=device_tools, enabled=enabled)
     ]
 
 
@@ -99,11 +87,7 @@ class Toolbox:
         self.ctx = ToolContext(device, search)
         self.prompts = prompts
         self.enabled = enabled or Tools()
-        self._tools = {
-            entry.name: entry.factory(self.ctx)
-            for entry in REGISTRY
-            if _is_enabled(entry, self.enabled)
-        }
+        self._tools = {entry.name: entry.factory(self.ctx) for entry in REGISTRY}
 
     def begin_turn(self) -> None:
         self.ctx.begin_turn()
@@ -124,7 +108,7 @@ class Toolbox:
         ]
 
     def specs(self) -> list[dict]:
-        return tool_specs(search=self.ctx.search is not None, device_tools=self.ctx.device.tools, enabled=self.enabled)
+        return [tool_schema(t) for t in self.langchain_tools()]
 
     async def call(self, name: str, arguments: str) -> tuple[dict, str | None]:
         """Run one tool call by name and JSON arguments string; return (result dict, JPEG data URL or None).
@@ -137,11 +121,10 @@ class Toolbox:
             return {"error": str(exc)}, None
         if not isinstance(args, dict):
             return {"error": "Tool arguments must be a JSON object."}, None
-        entry = _BY_NAME.get(name)
-        if entry is None or not _is_active(entry, search=self.ctx.search is not None,
-                                           device_tools=self.ctx.device.tools, enabled=self.enabled):
+        active = {t.name: t for t in self.langchain_tools()}
+        bound = active.get(name)
+        if bound is None:
             return {"error": f"Tool '{name}' is not available."}, None
-        bound = self._tools[name]
         # Validate explicitly so extra fields on 0-arg tools are also rejected (LangChain skips _parse_input for them).
         validated = args
         if bound.args_schema is not None:

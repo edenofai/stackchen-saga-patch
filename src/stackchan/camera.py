@@ -40,19 +40,12 @@ class Camera:
                 logging.warning("The camera call finished without an available photo")
                 raise ValueError("The robot did not deliver a camera image.")
             return capture.jpeg
+        
         except TimeoutError:
             logging.warning("Timed out waiting for the device camera")
             raise
         except ValueError as exc:
-            # Firmware errors are short, but third-party RPC replies may contain
-            # credentials. Report only recognized factory diagnostics.
-            for reason in ("Failed to capture photo", "Failed to connect to explain URL",
-                           "Image explain URL or token is not set", "Failed to encode image to JPEG",
-                           "Failed to upload photo", "Not enough memory to start the JPEG encoder",
-                           "No camera frame captured", "Empty image service response"):
-                if reason in str(exc):
-                    logging.warning("Camera firmware reported: %s", reason)
-                    break
+            logging.warning("Camera firmware reported: %s", str(exc))
             raise
         finally:
             self.pending = None
@@ -89,4 +82,5 @@ class Camera:
             raise web.HTTPBadRequest(text="Expected JPEG")
         capture.jpeg = jpeg
         logging.info("Received device JPEG (%d bytes)", len(jpeg))
+        
         return web.json_response({"success": True})

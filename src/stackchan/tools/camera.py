@@ -26,6 +26,6 @@ def make_take_photo(ctx: ToolContext) -> BaseTool:
         async with ctx.head.lock:  # after the movements asked for before it; the firmware waits for them to stop
             jpeg = await ctx.device.camera.take_photo(ctx.device.rpc)
         ctx.latest_photo = "data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii")
-        return {"success": True, "message": "Answer the user's visual question from the attached photo."}
+        return {"success": True, "message": "Answer the user's visual question with the attached photo."}
 
     return take_photo

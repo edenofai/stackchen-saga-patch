@@ -8,6 +8,7 @@ from langchain_core.tools import BaseTool
 from stackchan.camera import CAMERA
 from stackchan.settings import Tools
 from stackchan.tools import (
+    ALL_DEVICE_TOOLS,
     CAMERA_INSTRUCTIONS,
     GOODBYE_INSTRUCTIONS,
     HEAD,
@@ -62,7 +63,9 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("shake_head", names)
         self.assertIn("look", names)
 
-        preview_names = [spec["name"] for spec in tool_specs(search=True, enabled=enabled)]
+        preview_names = [
+            spec["name"] for spec in tool_specs(search=True, device_tools=ALL_DEVICE_TOOLS, enabled=enabled)
+        ]
         self.assertNotIn("nod", preview_names)
         self.assertNotIn("shake_head", preview_names)
         self.assertIn("look", preview_names)
@@ -132,12 +135,12 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
     def test_registry_settings_match_settings_model(self):
         self.assertEqual({entry.setting for entry in REGISTRY}, set(Tools.model_fields))
 
-    async def test_all_tools_disabled_produces_empty_toolset(self):
+    def test_all_tools_disabled_produces_empty_toolset(self):
         disabled = Tools(**dict.fromkeys(Tools.model_fields, False))
         toolbox = Toolbox(self.device, self.prompts, self.search, enabled=disabled)
         self.assertEqual(toolbox.langchain_tools(), [])
         self.assertEqual(toolbox.specs(), [])
-        self.assertEqual(tool_specs(search=True, enabled=disabled), [])
+        self.assertEqual(tool_specs(search=True, device_tools=ALL_DEVICE_TOOLS, enabled=disabled), [])
         self.assertEqual(toolbox.instructions(spoken=True), "Test persona.\n\nSpeak plainly.")
 
     async def test_failed_take_photo_clears_previous_turns_photo(self):
