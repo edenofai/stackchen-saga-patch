@@ -35,23 +35,6 @@ class SagaReleaseTest(unittest.TestCase):
         self.assertIn("protocol_->SendWakeWordDetected(wake_word);", compiled)
         self.assertNotIn("play_popup_on_listening_", compiled)
 
-    def test_deferred_close_checks_for_a_retry_before_cleanup(self):
-        app = (XIAOZHI / "application.cc").read_text()
-        close = app.split("protocol_->OnAudioChannelClosed(", 1)[1].split("protocol_->OnIncomingJson(", 1)[0]
-        guard = close.index("GetDeviceState() == kDeviceStateConnecting")
-        self.assertLess(close.index("Schedule("), guard)
-        self.assertLess(guard, close.index("protocol_->IsAudioChannelOpened()"))
-        self.assertLess(close.index("return;"), close.index("PowerSaveLevel::LOW_POWER"))
-        self.assertLess(close.index("return;"), close.index("SetDeviceState(kDeviceStateIdle)"))
-
-    def test_websocket_reports_recovery_after_a_fresh_server_hello(self):
-        protocol = (XIAOZHI / "protocols/websocket_protocol.cc").read_text()
-        opening = protocol.split("bool WebsocketProtocol::OpenAudioChannel()", 1)[1].split("\n}", 1)[0]
-        self.assertLess(opening.index("xEventGroupClearBits("), opening.index("websocket_->Connect("))
-        timeout = opening.index("SetError(Lang::Strings::SERVER_TIMEOUT)")
-        self.assertLess(opening.index("return false;", timeout), opening.index("on_connected_();"))
-        self.assertLess(opening.index("on_connected_();"), opening.index("on_audio_channel_opened_();"))
-
     def test_preserves_mouth_animation_for_plain_notifications(self):
         display = " ".join((BOARD / "hal/board/stackchan_display.cc").read_text().split())
         self.assertIn("speaking && (Application::GetInstance().GetDeviceState() == kDeviceStateNotifying || "

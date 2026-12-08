@@ -572,17 +572,11 @@ void Application::InitializeProtocol() {
     });
 
     protocol_->OnAudioChannelClosed([this, &board]() {
-        Schedule([this, &board]() {
-            // A retry can start before the previous channel's close is dispatched.
-            if (GetDeviceState() == kDeviceStateConnecting ||
-                (protocol_ && protocol_->IsAudioChannelOpened())) {
-                return;
-            }
-            board.SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
-            if (battery_request_id_) {
-                EndBatteryReminder(false);
-            }
-            Board::GetInstance().GetDisplay()->SetChatMessage("system", "");
+        board.SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
+        Schedule([this]() {
+            if (battery_request_id_) EndBatteryReminder(false);
+            auto display = Board::GetInstance().GetDisplay();
+            display->SetChatMessage("system", "");
             SetDeviceState(kDeviceStateIdle);
         });
     });
