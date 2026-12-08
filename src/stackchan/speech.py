@@ -9,11 +9,13 @@ from pathlib import Path
 import numpy as np
 
 from . import visemes
+from .sentences import HAN
 from .settings import settings
 from .vad import RATE as MIC_RATE
 
 
 ASR, TTS = settings.speech.asr, settings.speech.tts  # loaded once, so a change waits for a restart
+KOKORO_LANGUAGES = {"mandarin": "z", "spanish": "e", "french": "f", "italian": "i", "portuguese": "p"}
 
 
 def local_model(repo, root):
@@ -49,25 +51,29 @@ class Speech:
         """16 kHz int16 PCM -> (text, lowercase language name)."""
         return await self.run(self._transcribe, pcm)
 
-    async def synthesize(self, text, *, mouth_cues=True):
+    async def synthesize(self, text, language, *, mouth_cues=True):
         """Return 24 kHz PCM and, when requested, mouth cues as (pose, samples) runs."""
-        return await self.run(self._synthesize, text, mouth_cues)
+        return await self.run(self._synthesize, text, language, mouth_cues)
 
     def _load(self):
+        import jieba
         from mlx_audio.stt import load as load_asr
         from mlx_audio.tts import load as load_tts
 
         # Kokoro's espeak fallback logs a note per unknown word and resets its level, so detach it instead.
         logging.getLogger("phonemizer").propagate = False
+        jieba.setLogLevel(logging.WARNING)  # Kokoro's Mandarin G2P prints its dictionary loading twice otherwise
         asr, tts = local_model(ASR, self.root), local_model(TTS, self.root)  # downloaded on first use
+        # Each model is warmed up as it loads, compiling kernels and Kokoro's English and Mandarin G2P, so the first
+        # turn is fast.
         started = time.perf_counter()
         self.asr = load_asr(str(asr))
         self._transcribe(bytes(MIC_RATE))
         self.ready["asr"] = time.perf_counter() - started
         started = time.perf_counter()
-        # Use generate()'s default English pipeline directly to keep the phoneme durations for lip sync.
-        self.pipeline = load_tts(str(tts))._get_pipeline("a")
-        self._synthesize("Hello.")
+        self.tts = load_tts(str(tts))
+        self._synthesize("Hello.", "english")
+        self._synthesize("你好。", "chinese")
         self.ready["tts"] = time.perf_counter() - started
 
     def _transcribe(self, pcm):
@@ -77,17 +83,22 @@ class Speech:
         languages = result.language if isinstance(result.language, list) else [result.language]
         return result.text.strip(), next((lang for lang in languages if lang), "").lower()
 
-    def _synthesize(self, text, mouth_cues=True):
+    def _synthesize(self, text, language, mouth_cues=True):
         import mlx.core as mx
 
+        voice = settings.speech.voice
+        # Keep Kokoro's pronunciation rules independent of the selected voice.
+        english = "b" if voice.startswith("b") else "a"
+        lang_code = "z" if HAN.search(text) else KOKORO_LANGUAGES.get(language, english)
         audio, cues = [], []
         try:
-            for part in self.pipeline(text, voice=settings.speech.voice):
+            # tts.generate() runs this same pipeline but drops the durations lip-sync needs.
+            for part in self.tts._get_pipeline(lang_code)(text, voice=voice):
                 sound = np.clip(np.asarray(part.audio[0], np.float32), -1, 1)
                 audio.append(sound)
                 if mouth_cues:
                     timed = visemes.spans(getattr(part, "phonemes", None), getattr(part, "pred_dur", None),
-                                          self.pipeline.model.vocab, len(sound))
+                                          self.tts.vocab, len(sound))
                     if timed is None:
                         logging.warning("Kokoro timing unavailable for %r; moving the mouth by volume", text)
                         timed = loudness(sound)

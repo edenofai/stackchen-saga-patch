@@ -126,7 +126,7 @@
           "type": "string"
         },
         "voice": {
-          "description": "Use this Kokoro voice for every reply.",
+          "description": "The Kokoro voice StackChan uses for every reply.",
           "examples": [
             "af_alloy",
             "af_aoede",
@@ -168,17 +168,8 @@
             "em_alex",
             "em_santa",
             "ff_siwis",
-            "hf_alpha",
-            "hf_beta",
-            "hm_omega",
-            "hm_psi",
             "if_sara",
             "im_nicola",
-            "jf_alpha",
-            "jf_gongitsune",
-            "jf_nezumi",
-            "jf_tebukuro",
-            "jm_kumo",
             "pf_dora",
             "pm_alex",
             "pm_santa"

@@ -12,7 +12,7 @@ PERCENTAGE = re.compile(
     rf"(?<!\w)(-?\d+(?:[.,]\d+)*|(?:{NUMBER_WORDS})(?:[ -]+(?:and[ -]+)?(?:{NUMBER_WORDS}))*)"
     r"\s*(?:per ?cent\b|%)", re.IGNORECASE,
 )
-SENTENCE_END = re.compile(r"[!?。！？\n]|\.(?!\d)")
+SENTENCE_END = re.compile(r"[!?\n]|\.(?!\d)")
 
 
 def replace_battery_tag(level, text):
@@ -23,7 +23,7 @@ def fill_battery_level(level, line):
     opening = SENTENCE_END.split(line, maxsplit=1)[0]
     if line.count(LEVEL_PLACEHOLDER) != 1 or LEVEL_PLACEHOLDER not in opening or PERCENTAGE.search(opening):
         raise ValueError("Local reminder must use the battery placeholder once in the opening sentence")
-    return line.replace(LEVEL_PLACEHOLDER, f"{level}%")
+    return replace_battery_tag(level, line)
 
 
 def correct_reading(level, transcript):
