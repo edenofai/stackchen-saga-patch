@@ -2,7 +2,7 @@
 
 from langchain_core.tools import BaseTool, tool
 
-from ._base import NoArgs, ToolContext, handle_device_errors
+from ._base import NoArgs, ToolContext
 
 
 INSTRUCTIONS = (
@@ -13,7 +13,6 @@ INSTRUCTIONS = (
 
 def make_end_conversation(ctx: ToolContext) -> BaseTool:
     @tool("end_conversation", args_schema=NoArgs)
-    @handle_device_errors
     async def end_conversation() -> dict:
         """Stop listening after your goodbye, when the user says goodbye or good night or asks you to sleep."""
         ctx.device.goodbye = True

@@ -12,9 +12,11 @@ from stackchan.tools import (
     GOODBYE_INSTRUCTIONS,
     HEAD,
     NATIVE_GESTURES,
+    REGISTRY,
     SEARCH_INSTRUCTIONS,
     Toolbox,
     system_prompt,
+    tool_specs,
 )
 
 
@@ -60,11 +62,7 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("shake_head", names)
         self.assertIn("look", names)
 
-        preview_names = [
-            spec["name"]
-            for spec in Toolbox.tool_specs(True, head=True, camera=True,
-                                           native_tools=NATIVE_GESTURES.values(), enabled=enabled)
-        ]
+        preview_names = [spec["name"] for spec in tool_specs(search=True, enabled=enabled)]
         self.assertNotIn("nod", preview_names)
         self.assertNotIn("shake_head", preview_names)
         self.assertIn("look", preview_names)
@@ -130,6 +128,38 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
         self.device.rpc.side_effect = asyncio.CancelledError()
         with self.assertRaises(asyncio.CancelledError):
             await look_tool.ainvoke({"yaw": 0, "pitch": 20})
+
+    def test_registry_settings_match_settings_model(self):
+        self.assertEqual({entry.setting for entry in REGISTRY}, set(Tools.model_fields))
+
+    async def test_all_tools_disabled_produces_empty_toolset(self):
+        disabled = Tools(**dict.fromkeys(Tools.model_fields, False))
+        toolbox = Toolbox(self.device, self.prompts, self.search, enabled=disabled)
+        self.assertEqual(toolbox.langchain_tools(), [])
+        self.assertEqual(toolbox.specs(), [])
+        self.assertEqual(tool_specs(search=True, enabled=disabled), [])
+        self.assertEqual(toolbox.instructions(spoken=True), "Test persona.\n\nSpeak plainly.")
+
+    async def test_failed_take_photo_clears_previous_turns_photo(self):
+        toolbox = Toolbox(self.device, self.prompts, self.search)
+        photo_tool = {t.name: t for t in toolbox.langchain_tools()}["take_photo"]
+
+        # Turn 1 succeeds and stores latest_photo.
+        first = await photo_tool.ainvoke({})
+        self.assertTrue(first["success"])
+        self.assertIsNotNone(toolbox.ctx.latest_photo)
+
+        # Duplicate call in the same turn preserves latest_photo.
+        dup = await photo_tool.ainvoke({})
+        self.assertIn("error", dup)
+        self.assertIsNotNone(toolbox.ctx.latest_photo)
+
+        # Turn 2 fails: stale Turn 1 photo must be cleared so middleware doesn't attach it to the error.
+        toolbox.begin_turn()
+        self.device.camera.take_photo.side_effect = TimeoutError()
+        failed = await photo_tool.ainvoke({})
+        self.assertIn("error", failed)
+        self.assertIsNone(toolbox.ctx.latest_photo)
 
 
 if __name__ == "__main__":

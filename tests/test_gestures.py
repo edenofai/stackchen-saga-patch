@@ -149,7 +149,7 @@ class GestureTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.Future()  # a slow answer, which must not hold up the reader
         self.device.read.side_effect = gesture
         self.device.send = self.device.stop = AsyncMock()
-        self.toolbox.search = lookup
+        self.toolbox.ctx.search = lookup
         api = SimpleNamespace(send_json=AsyncMock())
         conversation = Conversation(self.device, api, self.toolbox, "marin")
         conversation.response_id = "reply"

@@ -7,7 +7,6 @@ from langchain_core.tools import BaseTool, tool
 from ._base import ToolArgs, ToolContext, handle_device_errors
 
 
-FACES = ("neutral", "happy", "angry", "sad", "sleepy", "doubtful")
 Emotion = Literal["neutral", "happy", "angry", "sad", "sleepy", "doubtful"]
 
 
