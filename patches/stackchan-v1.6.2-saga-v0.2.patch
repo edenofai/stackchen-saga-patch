@@ -1,0 +1,3906 @@
+diff --git a/firmware/README.md b/firmware/README.md
+index a6223f99f602eaf6c022fd4ff5156ba1c8bcb60f..f16ac37fed72a697163c0b264378054f9993d028 100644
+--- a/firmware/README.md
++++ b/firmware/README.md
+@@ -1,34 +1,32 @@
++# Build and install Saga firmware
+ 
+-## Build
++Saga targets the M5Stack StackChan ESP32-S3. Use ESP-IDF 6.1 and run the following commands from `firmware/`. The dependency script installs the component versions in `repos.json`. [ESP-IDF setup](https://docs.espressif.com/projects/esp-idf/en/v6.1/esp32s3/index.html)
+ 
+-### Fetch Dependencies
+-
+-```bash
+-python3 ./fetch_repos.py
++```sh
++python3 fetch_repos.py
+ ```
+ 
+-### Tool Chains
+-
+-[ESP-IDF v6.1](https://docs.espressif.com/projects/esp-idf/en/v6.1/esp32s3/index.html)
+-
+-### Build
++For a robot with factory assets installed, add `CONFIG_FLASH_NONE_ASSETS=y` to `sdkconfig.defaults.local`. If you reuse an existing `sdkconfig`, check that `CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y` is enabled.
+ 
+-```bash
+-idf.py build
++```sh
++idf.py reconfigure
++ninja -C build lang_header
++idf.py app
++python ../tools/verify_saga_image.py build/stack-chan.bin
+ ```
+ 
+-### Host-side tests
++The build checks speech priority and idle servo polling. The image verifier checks the resulting StackChan binary and prints its SHA-256.
+ 
+-The motion coordinate helpers can be tested without ESP-IDF hardware:
++## Install on the robot
+ 
+-```bash
+-cmake -S tests -B build-host-tests
+-cmake --build build-host-tests
+-ctest --test-dir build-host-tests --output-on-failure
+-```
++Back up the flash and identify the active OTA slot. Write the verified `build/stack-chan.bin` to the inactive slot, read it back, and compare those bytes with the same file before selecting that slot for boot. Reboot with the bridge running and open **AI.AGENT** so the robot can confirm the installation. [ESP-IDF OTA tool](https://github.com/espressif/esp-idf/blob/v6.1/components/app_update/otatool.py)
++
++## Run the firmware tests
+ 
+-### Flash
++After fetching dependencies, run the gesture, motion math, lip-sync, and battery tests on your computer.
+ 
+-```bash
+-idf.py flash
++```sh
++cmake -S tests -B build/host-tests
++cmake --build build/host-tests
++ctest --test-dir build/host-tests --output-on-failure
+ ```
+diff --git a/firmware/main/CMakeLists.txt b/firmware/main/CMakeLists.txt
+index d118f7eb6d3b92470835f63d9b8e11e00223feea..b6495649f8b4454b1b75a4bde6a26b4f387d159e 100644
+--- a/firmware/main/CMakeLists.txt
++++ b/firmware/main/CMakeLists.txt
+@@ -334,6 +334,10 @@ idf_component_register(SRCS ${SOURCES}
+                         smooth_ui_toolkit
+                     )
+ 
++include("${CMAKE_CURRENT_LIST_DIR}/saga_voice.cmake")
++set_property(SOURCE hal/hal.cpp APPEND PROPERTY COMPILE_DEFINITIONS
++    SAGA_VOICE_PROFILE="stackchan-saga-voice-v1")
++
+ target_compile_features(${COMPONENT_LIB} PUBLIC cxx_std_23)
+ target_compile_options(${COMPONENT_LIB} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++23>)
+ 
+diff --git a/firmware/main/hal/board/battery_warnings.h b/firmware/main/hal/board/battery_warnings.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..d28ca903bf1db433ebf4e40ebc00a7e42db55e3d
+--- /dev/null
++++ b/firmware/main/hal/board/battery_warnings.h
+@@ -0,0 +1,38 @@
++#pragma once
++
++#include <cstdint>
++
++namespace hal_bridge {
++
++struct ReminderPower {
++    int level;  // -1 when the board has no fresh reading
++    bool external_power;
++    bool sleeping;
++
++    int WarningStage() const
++    {
++        if (sleeping || external_power || level < 0 || level > 20) return 0;
++        if (level <= 5) return 3;
++        if (level <= 10) return 2;
++        return 1;
++    }
++};
++
++struct BatteryWarnings {
++    enum class Attempt { None, First, Retry };
++    int stage = 0;  // most recent attempt
++    int spoken_stage = 0;  // highest urgency heard on this discharge
++    int64_t retry_after_us = 0;
++
++    Attempt NextAttempt(int current_stage, int64_t now)
++    {
++        if (current_stage <= spoken_stage) return Attempt::None;
++        bool first = current_stage > stage;
++        if (!first && now < retry_after_us) return Attempt::None;
++        stage = current_stage;
++        retry_after_us = now + 60'000'000;  // back off if the bridge is unreachable
++        return first ? Attempt::First : Attempt::Retry;
++    }
++};
++
++}  // namespace hal_bridge
+diff --git a/firmware/main/hal/board/hal_bridge.h b/firmware/main/hal/board/hal_bridge.h
+index aab08f04d2c47bb8e4ebcf9543fad43c43975591..d49cbd47cea9e43deec25ba41e63d2eddc449f88 100644
+--- a/firmware/main/hal/board/hal_bridge.h
++++ b/firmware/main/hal/board/hal_bridge.h
+@@ -4,6 +4,7 @@
+  * SPDX-License-Identifier: MIT
+  */
+ #pragma once
++#include "battery_warnings.h"
+ #include "stackchan_camera.h"
+ #include <cstdint>
+ #include <lvgl.h>
+@@ -56,6 +57,7 @@ void set_xiaozhi_config(const XiaozhiConfig_t& config);
+ i2c_master_bus_handle_t board_get_i2c_bus();
+ StackChanCamera* board_get_camera();
+ int board_get_battery_level();
++ReminderPower board_get_reminder_power();
+ bool board_is_battery_charging();
+ void board_set_backlight_brightness(uint8_t brightness, bool permanent = false);
+ uint8_t board_get_backlight_brightness();
+diff --git a/firmware/main/hal/board/stackchan.cc b/firmware/main/hal/board/stackchan.cc
+index e4ab07ae3fbb50d02f8a5becf50e51b52273d992..52a29a3430fa0193d62daa5a9785f09611eaa253 100644
+--- a/firmware/main/hal/board/stackchan.cc
++++ b/firmware/main/hal/board/stackchan.cc
+@@ -348,8 +348,8 @@ private:
+         bool charging            = false;
+         bool discharging         = false;
+         int battery_level        = 0;
+-        bool status_valid        = false;
+-        bool battery_level_valid = false;
++        int64_t status_us        = 0;
++        int64_t level_us         = 0;
+     };
+ 
+     i2c_master_bus_handle_t i2c_bus_;
+@@ -363,6 +363,7 @@ private:
+     hal_bridge::XiaozhiConfig_t xiaozhi_config_;
+     std::mutex power_state_mutex_;
+     PowerState power_state_;
++    bool reminder_sleeping_ = false;
+     bool last_power_save_enabled_             = false;
+     int64_t last_power_state_check_ms_        = 0;
+     int64_t last_power_error_log_ms_          = 0;
+@@ -398,15 +399,16 @@ private:
+ 
+         {
+             std::lock_guard<std::mutex> lock(power_state_mutex_);
++            const auto now = esp_timer_get_time();
+             if (status_err == ESP_OK) {
+                 power_state_.has_external_power = has_external_power;
+                 power_state_.charging           = charging;
+                 power_state_.discharging        = discharging;
+-                power_state_.status_valid       = true;
++                power_state_.status_us          = now;
+             }
+             if (level_err == ESP_OK) {
+-                power_state_.battery_level       = battery_level;
+-                power_state_.battery_level_valid = true;
++                power_state_.battery_level      = battery_level;
++                power_state_.level_us           = now;
+             }
+         }
+ 
+@@ -460,10 +462,18 @@ private:
+ 
+         power_save_timer_ = new PowerSaveTimer(-1, seconds_to_sleep, seconds_to_shutdown);
+         power_save_timer_->OnEnterSleepMode([this]() {
++            {
++                std::lock_guard<std::mutex> lock(power_state_mutex_);
++                reminder_sleeping_ = true;
++            }
+             GetDisplay()->SetPowerSaveMode(true);
+             // GetBacklight()->SetBrightness(10);
+         });
+         power_save_timer_->OnExitSleepMode([this]() {
++            {
++                std::lock_guard<std::mutex> lock(power_state_mutex_);
++                reminder_sleeping_ = false;
++            }
+             GetDisplay()->SetPowerSaveMode(false);
+             GetBacklight()->RestoreBrightness();
+         });
+@@ -720,7 +730,7 @@ public:
+     virtual bool GetBatteryLevel(int& level, bool& charging, bool& discharging) override
+     {
+         std::lock_guard<std::mutex> lock(power_state_mutex_);
+-        if (!power_state_.status_valid || !power_state_.battery_level_valid) {
++        if (!power_state_.status_us || !power_state_.level_us) {
+             return false;
+         }
+ 
+@@ -730,6 +740,16 @@ public:
+         return true;
+     }
+ 
++    hal_bridge::ReminderPower GetReminderPower()
++    {
++        std::lock_guard<std::mutex> lock(power_state_mutex_);
++        const auto oldest = esp_timer_get_time() - 2'500'000;
++        const bool status_fresh = power_state_.status_us && power_state_.status_us >= oldest;
++        const bool level_fresh = power_state_.level_us && power_state_.level_us >= oldest;
++        return {status_fresh && level_fresh ? power_state_.battery_level : -1,
++                status_fresh && power_state_.has_external_power, reminder_sleeping_};
++    }
++
+     virtual void SetPowerSaveLevel(PowerSaveLevel level) override
+     {
+         if (level != PowerSaveLevel::LOW_POWER) {
+@@ -765,6 +785,11 @@ StackChanCamera* hal_bridge::board_get_camera()
+     return camera;
+ }
+ 
++hal_bridge::ReminderPower hal_bridge::board_get_reminder_power()
++{
++    return static_cast<M5StackCoreS3Board&>(Board::GetInstance()).GetReminderPower();
++}
++
+ int hal_bridge::board_get_battery_level()
+ {
+     auto& board      = Board::GetInstance();
+diff --git a/firmware/main/hal/board/stackchan_camera.cc b/firmware/main/hal/board/stackchan_camera.cc
+index 4cd349735553c11a2404de45cfe7faaf3903a367..7dd84b26dcd4724813a0c583c28cc5a1a9ce0a28 100644
+--- a/firmware/main/hal/board/stackchan_camera.cc
++++ b/firmware/main/hal/board/stackchan_camera.cc
+@@ -1,11 +1,33 @@
+ #include "stackchan_camera.h"
+ #include "assets/assets.h"
+ #include "hal_bridge.h"
++#include <hal/hal.h>
++#include <stackchan/stackchan.h>
+ 
+ bool StackChanCamera::Capture()
+ {
+-    hal_bridge::app_play_sound(OGG_CAMERA_SHUTTER);
+-    return EspVideo::Capture();
++    auto& hal = GetHAL();
++    auto& motion = GetStackChan().motion();
++    const auto start = hal.millis();
++    while (hal.millis() - start < 6000u) {
++        std::unique_lock<std::mutex> hold;
++        {
++            LvglLockGuard lock;
++            hold = motion.tryHoldStillForPhoto();
++        }
++        if (hold) {
++            // Hold the head for 200 ms after the first idle read so vibration can settle.
++            hal.delay(200);
++            {
++                LvglLockGuard lock;
++                if (motion.isMoving()) continue;
++            }
++            hal_bridge::app_play_sound(OGG_CAMERA_SHUTTER);
++            return EspVideo::Capture();  // Discards queued frames while the head is held still.
++        }
++        hal.delay(20);
++    }
++    return false;
+ }
+ 
+ bool StackChanCamera::StreamCaptures()
+diff --git a/firmware/main/hal/board/stackchan_display.cc b/firmware/main/hal/board/stackchan_display.cc
+index b43b89394ba55cb527c3da0db63e277f58ae2aa1..fcd0d6034302ca2faf9bf3f145928f673225b2bd 100644
+--- a/firmware/main/hal/board/stackchan_display.cc
++++ b/firmware/main/hal/board/stackchan_display.cc
+@@ -4,6 +4,8 @@
+  * SPDX-License-Identifier: MIT
+  */
+ #include "stackchan_display.h"
++#include <application.h>
++#include <atomic>
+ #include <esp_log.h>
+ #include <esp_err.h>
+ #include <esp_lvgl_port.h>
+@@ -15,6 +17,7 @@
+ #include <lvgl.h>
+ #include <lvgl_theme.h>
+ #include <stackchan/stackchan.h>
++#include <stackchan/avatar/skins/saga/saga.h>
+ #include <assets/lang_config.h>
+ #include <hal/hal.h>
+ 
+@@ -251,7 +254,7 @@ void StackChanAvatarDisplay::SetupUI()
+ 
+     ESP_LOGI(TAG, "Creating Stack-chan Avatar...");
+ 
+-    auto avatar = std::make_unique<DefaultAvatar>();
++    auto avatar = std::make_unique<SagaAvatar>();
+     avatar->init(lv_screen_active());
+     avatar->getPanel()->onClick().connect([]() {
+         static uint32_t last_toggle_tick = 0;
+@@ -267,7 +270,6 @@ void StackChanAvatarDisplay::SetupUI()
+     });
+ 
+     stackchan.attachAvatar(std::move(avatar));
+-    stackchan.addModifier(std::make_unique<BreathModifier>());
+     blink_modifier_id_ = stackchan.addModifier(std::make_unique<BlinkModifier>());
+     stackchan.addModifier(std::make_unique<HeadPetModifier>());
+     stackchan.addModifier(std::make_unique<ImuEventModifier>());
+@@ -287,7 +289,7 @@ void StackChanAvatarDisplay::SetupUI()
+ 
+ void StackChanAvatarDisplay::LvglLock()
+ {
+-    if (!Lock(30000)) {
++    while (!Lock(30000)) {  // LvglLockGuard's callers require ownership when this returns.
+         ESP_LOGE("Display", "Failed to lock display");
+     }
+ }
+@@ -297,25 +299,34 @@ void StackChanAvatarDisplay::LvglUnlock()
+     Unlock();
+ }
+ 
+-void StackChanAvatarDisplay::CreateIdleMotionModifier()
++void StackChanAvatarDisplay::SetIdleModifiers(bool idle)
+ {
+     auto& stackchan = GetStackChan();
+ 
++    // Idle expressions also run when the user has disabled head movement.
++    if (idle == (idle_expression_modifier_id_ >= 0)) return;
++    if (!idle) {
++        stackchan.removeModifier(idle_motion_modifier_id_);
++        stackchan.removeModifier(idle_expression_modifier_id_);
++        idle_motion_modifier_id_ = idle_expression_modifier_id_ = -1;
++        return;
++    }
++
+     switch (idle_motion_level_) {
+         case 0:
+-            idle_motion_modifier_id_ = -1;
+-            return;
++            break;
+         case 1:
+             idle_motion_modifier_id_ = stackchan.addModifier(std::make_unique<IdleMotionModifier>(8000, 12000));
+-            return;
++            break;
+         case 3:
+             idle_motion_modifier_id_ = stackchan.addModifier(std::make_unique<IdleMotionModifier>(2000, 4000));
+-            return;
++            break;
+         case 2:
+         default:
+             idle_motion_modifier_id_ = stackchan.addModifier(std::make_unique<IdleMotionModifier>());
+-            return;
++            break;
+     }
++    idle_expression_modifier_id_ = stackchan.addModifier(std::make_unique<IdleExpressionModifier>());
+ }
+ 
+ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
+@@ -328,10 +339,17 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
+ 
+     DisplayLockGuard lock(this);
+ 
+-    // ESP_LOGE(TAG, "SetEmotion: %s", emotion);
++    if (!lock) return;
+ 
+     auto& avatar = stackchan.avatar();
+ 
++    const bool sleepy = strcmp(emotion, "sleepy") == 0;
++    if (is_sleeping_ && !sleepy) {
++        avatar.setSpeech("");
++        SetIdleModifiers(hal_bridge::is_xiaozhi_idle());
++    }
++    is_sleeping_ = sleepy;
++
+     // Map emotion string to stackchan::Emotion
+     if (strcmp(emotion, "neutral") == 0) {
+         avatar.setEmotion(Emotion::Neutral);
+@@ -345,24 +363,17 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
+         avatar.setEmotion(Emotion::Sad);
+     } else if (strcmp(emotion, "crying") == 0) {
+         avatar.setEmotion(Emotion::Sad);
+-    } else if (strcmp(emotion, "sleepy") == 0) {
++    } else if (sleepy) {
+         avatar.setEmotion(Emotion::Sleepy);
+         avatar.setSpeech("Zzz…");
+-        is_sleeping_ = true;
+-        // avatar.mouth().setWeight(10);
+-
+-        // Stop idle motion
+-        ESP_LOGW(TAG, "Stop idle motion");
+-        if (idle_motion_modifier_id_ >= 0) {
+-            stackchan.removeModifier(idle_motion_modifier_id_);
+-            idle_motion_modifier_id_ = -1;
+-            stackchan.removeModifier(idle_expression_modifier_id_);
+-            idle_expression_modifier_id_ = -1;
+-        }
++        SetIdleModifiers(false);
+ 
+         // Return to default pose
+         auto& motion = GetStackChan().motion();
+         motion.pitchServo().moveWithSpeed(0, 80);
++        if (hal_bridge::is_xiaozhi_idle()) {
++            motion.yawServo().moveWithSpeed(0, 80);
++        }
+ 
+     } else if (strcmp(emotion, "doubtful") == 0) {
+         avatar.setEmotion(Emotion::Doubt);
+@@ -467,7 +478,7 @@ void StackChanAvatarDisplay::SetTheme(Theme* theme)
+ 
+ #include <hal/board/hal_bridge.h>
+ static bool _is_xiaozhi_ready = false;
+-static bool _is_xiaozhi_idle  = false;
++static std::atomic_bool _is_xiaozhi_idle{false};  // Also sampled outside the display lock by the motion task.
+ bool hal_bridge::is_xiaozhi_ready()
+ {
+     return _is_xiaozhi_ready;
+@@ -492,80 +503,46 @@ void StackChanAvatarDisplay::SetStatus(const char* status)
+ 
+     DisplayLockGuard lock(this);
+ 
+-    bool is_idle      = false;
+-    bool is_listening = false;
++    if (!lock) return;
++    const bool speaking = strcmp(status, Lang::Strings::SPEAKING) == 0;
++    // HTTP notifications carry plain audio even when the open voice channel supplies mouth poses.
++    const bool animate_mouth = speaking && (Application::GetInstance().GetDeviceState() == kDeviceStateNotifying ||
++                                            !lipsync::Visemes().enabled());
++    if (animate_mouth && speaking_modifier_id_ < 0) {
++        speaking_modifier_id_ = stackchan.addModifier(std::make_unique<SpeakingModifier>(0, 180, false));
++    } else if (!animate_mouth && speaking_modifier_id_ >= 0) {
++        stackchan.removeModifier(speaking_modifier_id_);
++        avatar.mouth().setWeight(0);
++        speaking_modifier_id_ = -1;
++    }
+ 
+-    if (strcmp(status, Lang::Strings::LISTENING) == 0) {
+-        if (speaking_modifier_id_ >= 0) {
+-            // Start speaking
+-            stackchan.removeModifier(speaking_modifier_id_);
+-            avatar.mouth().setWeight(0);
+-            speaking_modifier_id_ = -1;
+-        }
++    if (is_sleeping_) {
++        avatar.setSpeech("");
++        is_sleeping_ = false;
++    }
++    const bool is_idle = strcmp(status, Lang::Strings::STANDBY) == 0;
+ 
++    if (strcmp(status, Lang::Strings::LISTENING) == 0) {
+         GetHAL().setRgbColor(0, 0, 50, 0);
+         GetHAL().refreshRgb();
+ 
+-    } else if (strcmp(status, Lang::Strings::STANDBY) == 0) {
++    } else if (is_idle) {
+         _is_xiaozhi_ready = true;
+-
+-        if (speaking_modifier_id_ >= 0) {
+-            // Stop speaking
+-            stackchan.removeModifier(speaking_modifier_id_);
+-            avatar.mouth().setWeight(0);
+-            speaking_modifier_id_ = -1;
+-        }
+-
+-        is_idle = true;
++        motion.pitchServo().cancelGesture();
++        motion.yawServo().cancelGesture();
+ 
+         GetHAL().setRgbColor(0, 0, 0, 0);
+         GetHAL().refreshRgb();
+ 
+-    } else if (strcmp(status, Lang::Strings::SPEAKING) == 0) {
+-        if (speaking_modifier_id_ < 0) {
+-            speaking_modifier_id_ = stackchan.addModifier(std::make_unique<SpeakingModifier>(0, 180, false));
+-        }
+-
++    } else if (speaking) {
+         GetHAL().setRgbColor(0, 0, 0, 50);
+         GetHAL().refreshRgb();
+     } else {
+         avatar.setSpeech(status);
+     }
+ 
+-    if (is_idle) {
+-        // Start idle motion
+-        ESP_LOGW(TAG, "Start idle motion");
+-        if (idle_motion_modifier_id_ < 0) {
+-            if (idle_motion_level_ > 0) {
+-                CreateIdleMotionModifier();
+-            }
+-            idle_expression_modifier_id_ = stackchan.addModifier(std::make_unique<IdleExpressionModifier>());
+-        }
+-
+-        _is_xiaozhi_idle = true;
+-    } else {
+-        // Stop idle motion
+-        ESP_LOGW(TAG, "Stop idle motion");
+-        if (idle_motion_modifier_id_ >= 0) {
+-            stackchan.removeModifier(idle_motion_modifier_id_);
+-            idle_motion_modifier_id_ = -1;
+-            stackchan.removeModifier(idle_expression_modifier_id_);
+-            idle_expression_modifier_id_ = -1;
+-        }
+-
+-        // if (!is_listening) {
+-        //     // Return to default pose
+-        //     motion.pitchServo().moveWithSpeed(200, 350);
+-        //     motion.yawServo().moveWithSpeed(0, 350);
+-        // }
+-
+-        _is_xiaozhi_idle = false;
+-    }
+-
+-    // Clear sleep state
+-    if (is_sleeping_) {
+-        avatar.setSpeech("");
+-    }
++    SetIdleModifiers(is_idle);
++    _is_xiaozhi_idle = is_idle;
+ }
+ 
+ void StackChanAvatarDisplay::ShowNotification(const char* notification, int duration_ms)
+diff --git a/firmware/main/hal/board/stackchan_display.h b/firmware/main/hal/board/stackchan_display.h
+index f16f1f3eae12efa5423fc83a784502fa876021e4..1a6ad5d6c9b90938dff615ff6bc935d82fe1b711 100644
+--- a/firmware/main/hal/board/stackchan_display.h
++++ b/firmware/main/hal/board/stackchan_display.h
+@@ -25,7 +25,7 @@ private:
+     esp_timer_handle_t preview_timer_                = nullptr;
+     std::unique_ptr<LvglImage> preview_image_cached_ = nullptr;
+ 
+-    void CreateIdleMotionModifier();
++    void SetIdleModifiers(bool idle);
+ 
+ protected:
+     virtual bool Lock(int timeout_ms = 0) override;
+diff --git a/firmware/main/hal/hal.cpp b/firmware/main/hal/hal.cpp
+index 3ca8a143910f2dfc8aa9b7cfddc59f5d3e6413e5..3bf7770b12b76410bc9e5e8025f3d64fc71f3139 100644
+--- a/firmware/main/hal/hal.cpp
++++ b/firmware/main/hal/hal.cpp
+@@ -145,18 +145,31 @@ void Hal::xiaozhi_board_init()
+ static void _stackchan_update_task(void* param)
+ {
+     bool is_setup_done = false;
++    constexpr unsigned active_ui_ticks = 6;  // Keep stock 120 ms voice UI cadence at 50 Hz.
++    unsigned active_tick = 0;
++    TickType_t last_wake = xTaskGetTickCount();
+ 
+     while (1) {
+-        vTaskDelay(pdMS_TO_TICKS(20));
+-
+-        tools::update_reminders();
+-
+-        LvglLockGuard lock;
++        const bool delayed = xTaskDelayUntil(&last_wake, pdMS_TO_TICKS(20)) != pdFALSE;
++        const bool voice_active = is_setup_done && !hal_bridge::is_xiaozhi_idle();
++        if (!delayed) {
++            // Re-anchor once and service active motion now. Idle and boot wait before repeating UI work.
++            last_wake = xTaskGetTickCount();
++            if (!voice_active) continue;
++        }
+ 
+-        if (!hal_bridge::is_xiaozhi_idle()) {
+-            vTaskDelay(pdMS_TO_TICKS(100));
++        if (voice_active && ++active_tick < active_ui_ticks) {
++            LvglLockGuard lock;
++            GetStackChan().motion().update();
++            if (active_tick % 2 == 0 && GetStackChan().hasAvatar()) {
++                GetStackChan().avatar().mouth()._update();  // ticks 2 and 4; the full update covers tick 6
++            }
++            continue;
+         }
++        active_tick = 0;
+ 
++        tools::update_reminders();
++        LvglLockGuard lock;
+         GetStackChan().update();
+ 
+         if (!hal_bridge::is_xiaozhi_ready()) {
+@@ -178,9 +191,12 @@ static void _stackchan_update_task(void* param)
+ 
+ void Hal::startXiaozhi()
+ {
+-    mclog::tagInfo(_tag, "start xiaozhi");
++    mclog::tagInfo(_tag, "start xiaozhi ({})", SAGA_VOICE_PROFILE);
+ 
+     auto& motion = GetStackChan().motion();
++    // This task now supplies the 20 ms clock. A second millis() gate drops e.g. a 19 ms frame after a late tick.
++    motion.yawServo().setExternallyClocked();
++    motion.pitchServo().setExternallyClocked();
+     motion.setAutoAngleSyncEnabled(true);
+     motion.setAutoTorqueReleaseEnabled(true);
+ 
+diff --git a/firmware/main/hal/hal_mcp.cpp b/firmware/main/hal/hal_mcp.cpp
+index 0d738517145291bc5dee83a17a5e3bfac6f355e6..07537600a8a81f182e58d6eebb59ae78502f0a73 100644
+--- a/firmware/main/hal/hal_mcp.cpp
++++ b/firmware/main/hal/hal_mcp.cpp
+@@ -8,6 +8,7 @@
+ #include <mcp_server.h>
+ #include <stackchan/stackchan.h>
+ #include <apps/common/common.h>
++#include <climits>
+ 
+ using namespace stackchan;
+ 
+@@ -69,6 +70,31 @@ void Hal::xiaozhi_mcp_init()
+                            return true;
+                        });
+ 
++    auto add_gesture = [&](const char* name, const char* description, bool nod) {
++        mcp_server.AddTool(name, description,
++            PropertyList({Property("id", kPropertyTypeInteger, 1, INT_MAX),
++                          Property("action", kPropertyTypeString, std::string("start"))}),
++            [nod](const PropertyList& properties) -> ToolResult {
++                LvglLockGuard lock;
++                auto& motion = GetStackChan().motion();
++                auto& servo = nod ? motion.pitchServo() : motion.yawServo();
++                auto& other = nod ? motion.yawServo() : motion.pitchServo();
++                const int id = properties["id"].value<int>();
++                const auto& action = properties["action"].value<std::string>();
++                std::string_view state;
++                if (action == "start") {
++                    state = other.gestureRunning() ? "busy" : servo.startGesture(id, nod);
++                } else if (action == "status" || action == "cancel") {
++                    state = servo.gestureStatus(id, action == "cancel");
++                } else {
++                    return std::unexpected("Expected start, status or cancel");
++                }
++                return fmt::format(R"({{"state":"{}"}})", state);
++            });
++    };
++    add_gesture("self.robot.nod", "Nod twice. Use one ID for start, status and cancel.", true);
++    add_gesture("self.robot.shake_head", "Shake twice. Use one ID for start, status and cancel.", false);
++
+     mclog::tagInfo(_tag, "add robot.set_led_color tool");
+     mcp_server.AddTool(
+         "self.robot.set_led_color",
+diff --git a/firmware/main/hal/hal_servo.cpp b/firmware/main/hal/hal_servo.cpp
+index a2429e29ed747341d54b8715480798102ee07efe..795260c3291b16f51169141add1a5949434b6a8c 100644
+--- a/firmware/main/hal/hal_servo.cpp
++++ b/firmware/main/hal/hal_servo.cpp
+@@ -83,22 +83,27 @@ public:
+         }
+ 
+         check_mode(Mode::Position);
++        record_write_tick();
+         _scs_bus.WritePos(_config.id, mapped_angle, 20, 0);
+     }
+ 
+-    int getCurrentAngle() override
++    bool readMeasuredAngle(int& angle) override
+     {
+         int current_pos = _scs_bus.ReadPos(_config.id);
+         if (!is_raw_pos_valid(current_pos)) {
+-            int fallback_angle = uitk::clamp(Servo::getCurrentAngle(), getAngleLimit().x, getAngleLimit().y);
+-            mclog::tagWarn(_tag, "id: {} ignore invalid current pos: {}, fallback angle: {}", _config.id, current_pos,
+-                           fallback_angle);
+-            return fallback_angle;
++            return false;
+         }
++        angle = uitk::clamp(raw_pos_to_angle(current_pos), getAngleLimit().x, getAngleLimit().y);
++        return true;
++    }
+ 
+-        int angle = raw_pos_to_angle(current_pos);
+-        angle     = uitk::clamp(angle, getAngleLimit().x, getAngleLimit().y);
+-        // mclog::tagInfo(_tag, "id: {} current pos: {} angle: {}", _id, current_pos, angle);
++    int getCurrentAngle() override
++    {
++        int angle;
++        if (!readMeasuredAngle(angle)) {
++            angle = uitk::clamp(Servo::getCurrentAngle(), getAngleLimit().x, getAngleLimit().y);
++            mclog::tagWarn(_tag, "id: {} invalid current position, fallback angle: {}", _config.id, angle);
++        }
+         return angle;
+     }
+ 
+diff --git a/firmware/main/saga_voice.cmake b/firmware/main/saga_voice.cmake
+new file mode 100644
+index 0000000000000000000000000000000000000000..9353301f431e55c5b86bf3cadcc0daab7c984054
+--- /dev/null
++++ b/firmware/main/saga_voice.cmake
+@@ -0,0 +1,35 @@
++# Check the compiler inputs, including the separately patched XiaoZhi dependency.
++# Watch both files so an incremental Ninja build repeats the checks after an edit.
++function(saga_voice_function path signature output)
++    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
++    file(READ "${path}" source)
++    string(FIND "${source}" "${signature}" start)
++    if(start EQUAL -1)
++        message(FATAL_ERROR "Saga voice check could not find ${signature} in ${path}")
++    endif()
++    string(SUBSTRING "${source}" ${start} -1 body)
++    string(FIND "${body}" "\n}" stop)
++    string(SUBSTRING "${body}" 0 ${stop} body)
++    string(REGEX REPLACE "/\\*([^*]|\\*+[^*/])*\\*+/" "" body "${body}")
++    string(REGEX REPLACE "//[^\n]*" "" body "${body}")
++    string(REGEX REPLACE "[ \t\r\n]+" "" body "${body}")
++    set(${output} "${body}" PARENT_SCOPE)
++endfunction()
++
++saga_voice_function("${XIAOZHI_MAIN_DIR}/audio/audio_service.cc" "void AudioService::Start()" audio_start)
++if(NOT audio_start MATCHES "\"opus_codec\",[^,]+,this,4,&opus_codec_task_handle_\\)")
++    message(FATAL_ERROR "Saga requires Opus task priority 4. Check the applied XiaoZhi patch.")
++endif()
++
++saga_voice_function("${CMAKE_CURRENT_LIST_DIR}/stackchan/motion/servo.cpp" "void Servo::update()" servo_update)
++set(release [=[else if (_auto_torque_release_enabled && now - _last_torque_check_tick >= 250) {
++    _last_torque_check_tick = now;
++    if (getTorqueEnabled() && !isMoving()) {
++        setTorqueEnabled(false);
++    }
++}]=])
++string(REGEX REPLACE "[ \t\r\n]+" "" release "${release}")
++string(FIND "${servo_update}" "${release}" index)
++if(index EQUAL -1)
++    message(FATAL_ERROR "Saga requires bounded idle servo polling and a torque check before a motion read.")
++endif()
+diff --git a/firmware/main/stackchan/avatar/skins/saga/saga.cpp b/firmware/main/stackchan/avatar/skins/saga/saga.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..de2c34fa214eacb760a2dd93d6a07766a824d29d
+--- /dev/null
++++ b/firmware/main/stackchan/avatar/skins/saga/saga.cpp
+@@ -0,0 +1,344 @@
++/*
++ * SPDX-License-Identifier: MIT
++ */
++#include "saga.h"
++#include <esp_timer.h>
++#include <algorithm>
++#include <cmath>
++#include <cstring>
++
++using namespace uitk;
++using namespace uitk::lvgl_cpp;
++using namespace stackchan::avatar;
++using namespace stackchan::lipsync;
++
++namespace {
++
++const lv_color_t kAmber = lv_color_hex(0xFFC24A);
++const lv_color_t kBlack = lv_color_black();
++
++constexpr int kFaceWidth = 320, kFaceHeight = 240;
++
++// Eyes: the stock skin's places and sizes.
++constexpr int kEyeX = 70, kEyeY = -16;  // from the middle of the face
++constexpr int kEyeBox = 32, kEyeSize = 20;
++constexpr int kReach  = 16;  // pixels a feature moves at position 100
++
++// Thinking: both eyes up and aside, the far one narrowed, each turned a little outward, under a brow.
++constexpr int kThinkX = 9, kThinkY = -5;
++constexpr int kThinkLid[]  = {95, 82};  // left, right
++constexpr int kThinkTurn   = 50;        // tenths of a degree
++constexpr float kBrowThick = 3.4f;
++constexpr Point kBrows[][3] = {{{80, 82}, {88, 80}, {98, 86}}, {{222, 90}, {232, 84}, {240, 86}}};
++
++// Weight and turn of the left eye for each emotion, as in the stock skin. The right eye turns the other way.
++constexpr int kEyeLooks[][2] = {{100, 0}, {72, 1550}, {70, 450}, {70, -400}, {100, 0}, {35, -50}};
++
++// Mouth: its picture, and where the middle of a neutral mouth sits in it.
++constexpr int kMouthLeft = 104, kMouthTop = 116, kMouthWidth = 112, kMouthHeight = 72;
++constexpr Point kMouthCentre = {56, 30};  // (160, 146) on the face
++
++constexpr int kOpenWeight = 30;      // without poses, a mouth this heavy is open
++constexpr float kMaxTilt  = 10;
++
++bool Moved(const MouthPose& a, const MouthPose& b)
++{
++    const auto apart = [&](float MouthPose::* part, float by) { return std::abs(a.*part - b.*part) >= by; };
++    return apart(&MouthPose::width, 0.25f) || apart(&MouthPose::height, 0.25f) || apart(&MouthPose::bend, 0.25f) ||
++           apart(&MouthPose::x, 0.25f) || apart(&MouthPose::y, 0.25f) || apart(&MouthPose::tilt, 0.25f) ||
++           apart(&MouthPose::shoulder, 0.01f) || apart(&MouthPose::taper, 0.01f);
++}
++
++}  // namespace
++
++/* -------------------------------------------------------------------------- */
++/*                                   Avatar                                   */
++/* -------------------------------------------------------------------------- */
++void SagaAvatar::init(lv_obj_t* parent, const lv_font_t* font)
++{
++    _pannel = std::make_unique<Container>(parent);
++    _pannel->align(LV_ALIGN_CENTER, 0, 0);
++    _pannel->setSize(kFaceWidth, kFaceHeight);
++    _pannel->setRadius(0);
++    _pannel->setBorderWidth(0);
++    _pannel->setBgColor(kBlack);
++    _pannel->removeFlag(LV_OBJ_FLAG_SCROLLABLE);
++
++    _key_elements.leftEye      = std::make_unique<SagaEye>(_pannel->get(), true);
++    _key_elements.rightEye     = std::make_unique<SagaEye>(_pannel->get(), false);
++    _key_elements.mouth        = std::make_unique<SagaMouth>(_pannel->get());
++    _key_elements.speechBubble = std::make_unique<DefaultSpeechBubble>(_pannel->get(), kAmber, kBlack, font);
++}
++
++Container* SagaAvatar::getPanel() const
++{
++    return _pannel.get();
++}
++
++/* -------------------------------------------------------------------------- */
++/*                                    Layer                                   */
++/* -------------------------------------------------------------------------- */
++SagaLayer::SagaLayer(lv_obj_t* parent, int left, int top, int width, int height)
++{
++    // Placed from the middle of the face, as the stock features are, so the panel's padding does not matter.
++    _x = left + width / 2 - kFaceWidth / 2;
++    _y = top + height / 2 - kFaceHeight / 2;
++
++    _buffer = lv_draw_buf_create(width, height, LV_COLOR_FORMAT_A8, LV_STRIDE_AUTO);
++    LV_ASSERT_MALLOC(_buffer);
++    lv_draw_buf_clear(_buffer, nullptr);
++
++    _canvas = lv_canvas_create(parent);
++    lv_canvas_set_draw_buf(_canvas, _buffer);
++    lv_obj_set_style_image_recolor(_canvas, kAmber, 0);
++    lv_obj_set_style_image_recolor_opa(_canvas, LV_OPA_COVER, 0);
++    lv_obj_align(_canvas, LV_ALIGN_CENTER, _x, _y);
++}
++
++SagaLayer::~SagaLayer()
++{
++    // The panel takes its children with it when it goes first.
++    if (lv_obj_is_valid(_canvas)) {
++        lv_obj_delete(_canvas);
++    }
++    lv_draw_buf_destroy(_buffer);
++}
++
++uint8_t* SagaLayer::pixels() const
++{
++    return _buffer->data;
++}
++
++int SagaLayer::stride() const
++{
++    return static_cast<int>(_buffer->header.stride);
++}
++
++void SagaLayer::clear(const Box& box)
++{
++    for (int y = box.top; y < box.bottom && box.right > box.left; y++) {
++        std::memset(pixels() + y * stride() + box.left, 0, box.right - box.left);
++    }
++}
++
++void SagaLayer::redraw(const Box& box)
++{
++    if (box.right <= box.left || box.bottom <= box.top) {
++        return;
++    }
++    lv_area_t at;
++    lv_obj_get_coords(_canvas, &at);
++    const lv_area_t area = {at.x1 + box.left, at.y1 + box.top, at.x1 + box.right - 1, at.y1 + box.bottom - 1};
++    lv_obj_invalidate_area(_canvas, &area);
++}
++
++void SagaLayer::move(int x, int y)
++{
++    lv_obj_set_pos(_canvas, _x + x, _y + y);
++}
++
++void SagaLayer::setHidden(bool hidden)
++{
++    if (hidden == lv_obj_has_flag(_canvas, LV_OBJ_FLAG_HIDDEN)) {
++        return;
++    }
++    if (hidden) {
++        lv_obj_add_flag(_canvas, LV_OBJ_FLAG_HIDDEN);
++    } else {
++        lv_obj_remove_flag(_canvas, LV_OBJ_FLAG_HIDDEN);
++    }
++}
++
++/* -------------------------------------------------------------------------- */
++/*                                    Eyes                                    */
++/* -------------------------------------------------------------------------- */
++SagaEye::SagaEye(lv_obj_t* parent, bool isLeftEye) : _is_left_eye(isLeftEye)
++{
++    _container = std::make_unique<Container>(parent);
++    _container->setRadius(0);
++    _container->setAlign(LV_ALIGN_CENTER);
++    _container->setBorderWidth(0);
++    _container->setBgOpa(0);
++    _container->removeFlag(LV_OBJ_FLAG_SCROLLABLE);
++    _container->setPadding(0, 0, 0, 0);
++    _container->setTransformPivot(kEyeBox / 2, kEyeBox / 2);
++    _container->setSize(kEyeBox, kEyeBox);
++
++    _eye = std::make_unique<Container>(_container->get());
++    _eye->setRadius(LV_RADIUS_CIRCLE);
++    _eye->align(LV_ALIGN_CENTER, 0, 0);
++    _eye->setBorderWidth(0);
++    _eye->setBgColor(kAmber);
++    _eye->removeFlag(LV_OBJ_FLAG_SCROLLABLE);
++
++    _eyelid = std::make_unique<Container>(_container->get());
++    _eyelid->setRadius(0);
++    _eyelid->align(LV_ALIGN_CENTER, 0, 0);
++    _eyelid->setBorderWidth(0);
++    _eyelid->setBgColor(kBlack);
++    _eyelid->removeFlag(LV_OBJ_FLAG_SCROLLABLE);
++
++    // The brow, in a picture just large enough to hold it.
++    Point stroke[kStrokePoints];
++    const Point* brow = kBrows[isLeftEye ? 0 : 1];
++    StrokeOutline(brow[0], brow[1], brow[2], kBrowThick, stroke);
++    float left = stroke[0].x, right = left, top = stroke[0].y, bottom = top;
++    for (const Point& point : stroke) {
++        left   = std::min(left, point.x);
++        right  = std::max(right, point.x);
++        top    = std::min(top, point.y);
++        bottom = std::max(bottom, point.y);
++    }
++    const int x = static_cast<int>(left) - 1, y = static_cast<int>(top) - 1;
++    const int width = (static_cast<int>(right) + 3 - x) & ~1, height = (static_cast<int>(bottom) + 3 - y) & ~1;
++    for (Point& point : stroke) {
++        point = {point.x - x, point.y - y};
++    }
++    _brow = std::make_unique<SagaLayer>(parent, x, y, width, height);
++    Fill(stroke, kStrokePoints, _brow->pixels(), _brow->stride(), height);
++
++    _weight = 100;
++    show();
++}
++
++void SagaEye::setPosition(const Vector2i& position)
++{
++    Element::setPosition(position);
++    show();
++}
++
++void SagaEye::setWeight(int weight)
++{
++    Feature::setWeight(weight);
++    show();
++}
++
++void SagaEye::setRotation(int rotation)
++{
++    Element::setRotation(rotation);
++    _turn = rotation;
++    show();
++}
++
++void SagaEye::setEmotion(const Emotion& emotion)
++{
++    if (getIgnoreEmotion()) {
++        return;
++    }
++    const auto& look = kEyeLooks[static_cast<int>(emotion)];
++    _thinking        = emotion == Emotion::Doubt;
++    _weight          = look[0];
++    _turn            = _is_left_eye ? look[1] : -look[1];
++    show();
++}
++
++void SagaEye::setVisible(bool visible)
++{
++    Element::setVisible(visible);
++    _container->setHidden(!visible);
++    show();
++}
++
++void SagaEye::setSize(int size)
++{
++    Feature::setSize(size);
++    show();
++}
++
++void SagaEye::show()
++{
++    // What the blink and gaze ask for is remembered while thinking, and shown again afterwards.
++    const int side = _is_left_eye ? -1 : 1;
++    int x = side * kEyeX, y = kEyeY, size = kEyeSize, lid = _weight, turn = _turn;
++    if (_thinking) {
++        x += kThinkX;
++        y += kThinkY;
++        lid  = kThinkLid[_is_left_eye ? 0 : 1];
++        turn = side * kThinkTurn;
++    } else {
++        x += map_range(_position.x, -100, 100, -kReach, kReach);
++        y += map_range(_position.y, -100, 100, -kReach, kReach);
++        size = map_range(_size, -100, 100, 8, kEyeBox);
++    }
++    _eye->setSize(size, size);
++    _eyelid->setSize(size, size);
++    _eyelid->setY(-size * lid / 100);
++    _container->setPos(x, y);
++    if (turn != _shown_turn) {  // a restyle redraws the eye even when nothing changed
++        _container->setRotation(turn);
++        _shown_turn = turn;
++    }
++    _brow->setHidden(!_thinking || !_visible);
++}
++
++/* -------------------------------------------------------------------------- */
++/*                                    Mouth                                   */
++/* -------------------------------------------------------------------------- */
++SagaMouth::SagaMouth(lv_obj_t* parent)
++    : _layer(parent, kMouthLeft, kMouthTop, kMouthWidth, kMouthHeight),
++      _motion(MouthGoal(Viseme::Rest, Mood::Neutral))
++{
++    draw(_motion.pose());
++}
++
++void SagaMouth::setPosition(const Vector2i& position)
++{
++    Element::setPosition(position);
++    _layer.move(map_range(_position.x, -100, 100, -kReach, kReach),
++                map_range(_position.y, -100, 100, -kReach, kReach));
++}
++
++void SagaMouth::setRotation(int rotation)
++{
++    Element::setRotation(rotation);
++    // Tenths of a degree, given either as -30 or as 3570.
++    int turn = rotation % 3600;
++    if (turn > 1800) turn -= 3600;
++    if (turn < -1800) turn += 3600;
++    _tilt = std::clamp(turn / 10.0f, -kMaxTilt, kMaxTilt);
++}
++
++void SagaMouth::setEmotion(const Emotion& emotion)
++{
++    if (getIgnoreEmotion()) {
++        return;
++    }
++    _mood = static_cast<Mood>(emotion);
++}
++
++void SagaMouth::setVisible(bool visible)
++{
++    Element::setVisible(visible);
++    _layer.setHidden(!visible);
++}
++
++void SagaMouth::_update()
++{
++    const int64_t now   = esp_timer_get_time();
++    const float seconds = std::clamp((now - _stepped_us) / 1e6f, 0.0f, 0.1f);
++    _stepped_us         = now;
++
++    Viseme viseme;
++    if (!Visemes().At(now, viseme)) {
++        viseme = getWeight() >= kOpenWeight ? Viseme::Schwa : Viseme::Rest;
++    }
++
++    MouthPose goal = MouthGoal(viseme, _mood);
++    goal.tilt += _tilt;
++    const float rate = viseme == Viseme::Rest ? MouthMotion::kRest : MouthMotion::kSpeech;
++    const MouthPose& pose = _motion.step(goal, rate, viseme == Viseme::Closed, seconds);
++    if (Moved(pose, _drawn)) {
++        draw(pose);
++    }
++}
++
++void SagaMouth::draw(const MouthPose& pose)
++{
++    const Box before = _box;
++    _layer.clear(before);
++    MouthOutline(pose, kMouthCentre, _outline);
++    _box   = Fill(_outline, kMouthPoints, _layer.pixels(), _layer.stride(), kMouthHeight);
++    _drawn = pose;
++    _layer.redraw(before);
++    _layer.redraw(_box);
++}
+diff --git a/firmware/main/stackchan/avatar/skins/saga/saga.h b/firmware/main/stackchan/avatar/skins/saga/saga.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..a72d3a45fad283d75a2ada8fa8ab49ce4ea9f08a
+--- /dev/null
++++ b/firmware/main/stackchan/avatar/skins/saga/saga.h
+@@ -0,0 +1,102 @@
++/*
++ * Saga's face for AI.AGENT: honey-amber eyes, a mouth that shapes each sound as the speaker plays it, and a
++ * Thinking look with the eyes up and aside under two brows.
++ *
++ * SPDX-License-Identifier: MIT
++ */
++#pragma once
++#include "../default/default.h"
++#include <stackchan/lipsync/face.h>
++
++namespace stackchan::avatar {
++
++class SagaAvatar : public Avatar {
++public:
++    void init(lv_obj_t* parent, const lv_font_t* font = &lv_font_montserrat_16);
++    uitk::lvgl_cpp::Container* getPanel() const;
++
++private:
++    std::unique_ptr<uitk::lvgl_cpp::Container> _pannel;
++};
++
++/**
++ * @brief An amber shape on the face, drawn from 8-bit coverage
++ *
++ */
++class SagaLayer {
++public:
++    // The pixels from (left, top) on the 320 x 240 face.
++    SagaLayer(lv_obj_t* parent, int left, int top, int width, int height);
++    ~SagaLayer();
++
++    uint8_t* pixels() const;
++    int stride() const;
++    void clear(const lipsync::Box& box);
++    void redraw(const lipsync::Box& box);  // the pixels in box changed
++    void move(int x, int y);               // from where it was made
++    void setHidden(bool hidden);
++
++private:
++    lv_obj_t* _canvas;
++    lv_draw_buf_t* _buffer;
++    int _x, _y;
++};
++
++/**
++ * @brief The stock eye in amber. While thinking it holds one look, whatever else moves the eyes
++ *
++ */
++class SagaEye : public Feature {
++public:
++    SagaEye(lv_obj_t* parent, bool isLeftEye);
++
++    void setPosition(const uitk::Vector2i& position) override;
++    void setWeight(int weight) override;
++    void setRotation(int rotation) override;
++    void setEmotion(const Emotion& emotion) override;
++    void setVisible(bool visible) override;
++    void setSize(int size) override;
++
++private:
++    void show();
++
++    bool _is_left_eye;
++    bool _thinking = false;
++    int _turn      = 0;  // tenths of a degree clockwise, as asked for
++    int _shown_turn = 0;
++
++    std::unique_ptr<uitk::lvgl_cpp::Container> _container;
++    std::unique_ptr<uitk::lvgl_cpp::Container> _eye;
++    std::unique_ptr<uitk::lvgl_cpp::Container> _eyelid;
++    std::unique_ptr<SagaLayer> _brow;
++};
++
++/**
++ * @brief The mouth. It follows the poses that arrive with speech; without them it is closed or, at weight 30
++ * and above, open
++ *
++ */
++class SagaMouth : public Feature {
++public:
++    explicit SagaMouth(lv_obj_t* parent);
++
++    void setPosition(const uitk::Vector2i& position) override;
++    void setRotation(int rotation) override;
++    void setEmotion(const Emotion& emotion) override;
++    void setVisible(bool visible) override;
++    void _update() override;
++
++private:
++    void draw(const lipsync::MouthPose& pose);
++
++    SagaLayer _layer;
++    lipsync::Mood _mood     = lipsync::Mood::Neutral;
++    lipsync::MouthMotion _motion;
++    lipsync::MouthPose _drawn{};
++    lipsync::Box _box{};
++    float _tilt         = 0;  // degrees clockwise, from setRotation
++    int64_t _stepped_us = 0;
++    lipsync::Point _outline[lipsync::kMouthPoints];
++};
++
++}  // namespace stackchan::avatar
+diff --git a/firmware/main/stackchan/lipsync/face.cpp b/firmware/main/stackchan/lipsync/face.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..668d07a7ae9c9eb442a26a26c90e684ed574057a
+--- /dev/null
++++ b/firmware/main/stackchan/lipsync/face.cpp
+@@ -0,0 +1,172 @@
++/*
++ * SPDX-License-Identifier: MIT
++ */
++#include "face.h"
++#include <algorithm>
++#include <cmath>
++
++namespace stackchan::lipsync {
++
++namespace {
++
++constexpr float kPi = 3.14159265f;
++
++struct Shape {
++    float width, height, shoulder, taper;
++    float mood;  // how much of the mood's bend, tilt and narrowing this pose keeps
++};
++constexpr Shape kShapes[kVisemes] = {
++    {76, 4, 0.97f, 0, 1},           // Rest
++    {76, 4, 0.97f, 0, 1},           // Closed: P, B, M
++    {36, 8, 0.84f, 0, 0.60f},       // Narrow: other consonants
++    {88, 14, 0.46f, 0, 0.72f},      // EE
++    {54, 34, 0.26f, 0.12f, 0.34f},  // AH
++    {25, 27, 0, 0, 0.05f},          // OO
++    {65, 25, 0.35f, 0.12f, 0.56f},  // EH
++    {48, 25, 0.23f, 0.07f, 0.49f},  // Schwa
++    {39, 33, 0.06f, 0.05f, 0.12f},  // OH
++};
++
++struct Look {
++    float bend, tilt, widen, x, y;
++};
++constexpr Look kLooks[] = {
++    {0, 0, 0, 0, 0},      // Neutral
++    {12, 0, 5, 0, -1},    // Happy: a smile
++    {-2, 0, -6, 0, -1},   // Angry: pressed
++    {-10, 0, -4, 0, 2},   // Sad: a frown
++    {-1, -1, -24, 6, 1},  // Doubt: short, off to one side, a little askew
++    {0, 0, -12, 0, 3},    // Sleepy: small and low
++};
++
++constexpr float MouthPose::* kParts[] = {&MouthPose::width, &MouthPose::height, &MouthPose::shoulder,
++                                         &MouthPose::taper, &MouthPose::bend,   &MouthPose::tilt,
++                                         &MouthPose::x,     &MouthPose::y};
++
++}  // namespace
++
++MouthPose MouthGoal(Viseme viseme, Mood mood)
++{
++    const Shape& shape = kShapes[static_cast<int>(viseme)];
++    const Look& look   = kLooks[static_cast<int>(mood)];
++    const bool closed  = viseme == Viseme::Rest || viseme == Viseme::Closed;
++    // The doubtful mouth is much shorter at rest. Speaking through it keeps a fifth of that.
++    const float widen = look.widen * (mood == Mood::Doubt && !closed ? 0.2f : 1);
++    return {shape.width + shape.mood * widen, shape.height,  shape.shoulder, shape.taper, look.bend * shape.mood,
++            look.tilt * shape.mood,           look.x,        look.y};
++}
++
++const MouthPose& MouthMotion::step(const MouthPose& goal, float rate, bool closure, float seconds)
++{
++    // A critically damped spring, solved exactly so the step length does not matter.
++    const float decay = std::exp(-rate * seconds);
++    for (const auto part : kParts) {
++        float& value = _pose.*part;
++        float& speed = _velocity.*part;
++        if (closure && (part == &MouthPose::height || part == &MouthPose::shoulder)) {
++            value = goal.*part;
++            speed = 0;
++            continue;
++        }
++        const float away = value - goal.*part;
++        const float pull = speed + rate * away;
++        value = goal.*part + (away + pull * seconds) * decay;
++        speed = (speed - rate * pull * seconds) * decay;
++    }
++    return _pose;
++}
++
++void MouthOutline(const MouthPose& pose, Point centre, Point* points)
++{
++    constexpr int kKnots = kMouthPoints / 2;
++    const float shoulder = std::clamp(pose.shoulder, 0.0f, 0.97f);
++    const float turn = pose.tilt * kPi / 180, cosine = std::cos(turn), sine = std::sin(turn);
++    const auto knot = [&](int i) -> Point {
++        const float angle = 2 * kPi * i / kKnots, u = std::cos(angle), v = std::sin(angle);
++        const float x = pose.width / 2 * u * (1 - pose.taper * v);
++        const float y = pose.height / 2 * v / std::sqrt(1 - shoulder * u * u) + pose.bend * (0.45f - u * u);
++        return {centre.x + pose.x + x * cosine - y * sine, centre.y + pose.y + x * sine + y * cosine};
++    };
++    // A smooth curve that the knots pull on: it runs through the middle of each side.
++    Point before = knot(kKnots - 1), at = knot(0);
++    for (int i = 0; i < kKnots; i++) {
++        const Point after = knot((i + 1) % kKnots);
++        points[2 * i]     = {(before.x + at.x) / 2, (before.y + at.y) / 2};
++        points[2 * i + 1] = {(before.x + 6 * at.x + after.x) / 8, (before.y + 6 * at.y + after.y) / 8};
++        before = at;
++        at     = after;
++    }
++}
++
++void StrokeOutline(Point from, Point control, Point to, float thickness, Point* points)
++{
++    constexpr int kSteps = 9, kCap = (kStrokePoints - 2 * (kSteps + 1)) / 2;
++    const float half = thickness / 2;
++    Point spine[kSteps + 1], across[kSteps + 1];
++    for (int i = 0; i <= kSteps; i++) {
++        const float t = static_cast<float>(i) / kSteps, s = 1 - t;
++        spine[i] = {s * s * from.x + 2 * s * t * control.x + t * t * to.x,
++                    s * s * from.y + 2 * s * t * control.y + t * t * to.y};
++        const float dx = s * (control.x - from.x) + t * (to.x - control.x);
++        const float dy = s * (control.y - from.y) + t * (to.y - control.y);
++        const float length = std::max(std::hypot(dx, dy), 1e-6f);
++        across[i] = {-dy / length * half, dx / length * half};
++    }
++    int count = 0;
++    const auto cap = [&](const Point& end, const Point& side) {  // half a circle, from one side round to the other
++        for (int i = 1; i <= kCap; i++) {
++            const float angle = kPi * i / (kCap + 1), cosine = std::cos(angle), sine = std::sin(angle);
++            points[count++] = {end.x + side.x * cosine + side.y * sine, end.y + side.y * cosine - side.x * sine};
++        }
++    };
++    for (int i = 0; i <= kSteps; i++) points[count++] = {spine[i].x + across[i].x, spine[i].y + across[i].y};
++    cap(spine[kSteps], across[kSteps]);
++    for (int i = kSteps; i >= 0; i--) points[count++] = {spine[i].x - across[i].x, spine[i].y - across[i].y};
++    cap(spine[0], {-across[0].x, -across[0].y});
++}
++
++Box Fill(const Point* points, int count, uint8_t* coverage, int width, int height)
++{
++    constexpr int kRows = 4;        // samples down each pixel; across, coverage is exact
++    constexpr int kCrossings = 16;  // an outline here crosses a row twice, or four times where it bends
++
++    float left = points[0].x, right = left, top = points[0].y, bottom = top;
++    for (int i = 1; i < count; i++) {
++        left   = std::min(left, points[i].x);
++        right  = std::max(right, points[i].x);
++        top    = std::min(top, points[i].y);
++        bottom = std::max(bottom, points[i].y);
++    }
++    const Box box = {std::clamp(static_cast<int>(std::floor(left)), 0, width),
++                     std::clamp(static_cast<int>(std::floor(top)), 0, height),
++                     std::clamp(static_cast<int>(std::ceil(right)), 0, width),
++                     std::clamp(static_cast<int>(std::ceil(bottom)), 0, height)};
++
++    for (int y = box.top; y < box.bottom; y++) {
++        for (int row = 0; row < kRows; row++) {
++            const float level = y + (row + 0.5f) / kRows;
++            float crossings[kCrossings];
++            int found = 0;
++            for (int i = 0; i < count && found < kCrossings; i++) {
++                const Point& a = points[i];
++                const Point& b = points[(i + 1) % count];
++                if ((a.y <= level) != (b.y <= level)) {
++                    crossings[found++] = a.x + (level - a.y) * (b.x - a.x) / (b.y - a.y);
++                }
++            }
++            std::sort(crossings, crossings + found);
++            for (int i = 0; i + 1 < found; i += 2) {
++                const float from = std::max(crossings[i], 0.0f);
++                const float to   = std::min(crossings[i + 1], static_cast<float>(width));
++                for (int x = static_cast<int>(from); x < to; x++) {
++                    const float inside = std::min(to, x + 1.0f) - std::max(from, static_cast<float>(x));
++                    uint8_t& pixel     = coverage[y * width + x];
++                    pixel = static_cast<uint8_t>(std::min(255, pixel + static_cast<int>(inside * 256 / kRows + 0.5f)));
++                }
++            }
++        }
++    }
++    return box;
++}
++
++}  // namespace stackchan::lipsync
+diff --git a/firmware/main/stackchan/lipsync/face.h b/firmware/main/stackchan/lipsync/face.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..4068282efd804f6485bce5b3780562e3ff1df949
+--- /dev/null
++++ b/firmware/main/stackchan/lipsync/face.h
+@@ -0,0 +1,66 @@
++/*
++ * Saga lip-sync: the shape of the mouth for each pose and mood, how it moves, and how it is filled in.
++ * Plain C++ with no ESP-IDF or LVGL, so the host tests cover it.
++ *
++ * SPDX-License-Identifier: MIT
++ */
++#pragma once
++#include "viseme.h"
++
++namespace stackchan::lipsync {
++
++enum class Mood : uint8_t { Neutral, Happy, Angry, Sad, Doubt, Sleepy };
++
++struct Point {
++    float x, y;
++};
++
++// The mouth's outline, in pixels on the 320 x 240 screen.
++struct MouthPose {
++    float width, height;
++    float shoulder;  // 0 is an ellipse; toward 1 the sides fill out into a bar
++    float taper;     // how far the lower half narrows toward the jaw
++    float bend;      // how far the corners rise above the middle; negative turns them down
++    float tilt;      // degrees clockwise
++    float x, y;      // where the centre sits, from the mouth's place on the face
++};
++
++// The shape to reach for a pose in a mood. A mood bends, tilts and narrows the closed mouth the most, and
++// rounder poses the least, so OO stays round on a happy face.
++MouthPose MouthGoal(Viseme viseme, Mood mood);
++
++// Moves the mouth toward its goal without overshoot, however often it is stepped.
++class MouthMotion {
++public:
++    static constexpr float kSpeech = 90;  // per second: 87% of the way in 40 ms from a standstill
++    static constexpr float kRest   = 32;  // easing shut after the last word
++
++    explicit MouthMotion(const MouthPose& pose) : _pose(pose) {}
++
++    // closure shuts the lips at once, so a P, B or M shows even when it lasts a single pose.
++    const MouthPose& step(const MouthPose& goal, float rate, bool closure, float seconds);
++    const MouthPose& pose() const { return _pose; }
++
++private:
++    MouthPose _pose;
++    MouthPose _velocity{};
++};
++
++inline constexpr int kMouthPoints = 96;
++inline constexpr int kStrokePoints = 30;
++
++// The mouth's outline around centre: kMouthPoints points.
++void MouthOutline(const MouthPose& pose, Point centre, Point* points);
++
++// The outline of a curved stroke with round ends, from one point to another past a control point:
++// kStrokePoints points.
++void StrokeOutline(Point from, Point control, Point to, float thickness, Point* points);
++
++struct Box {
++    int left, top, right, bottom;  // right and bottom are one past the last pixel; empty if right <= left
++};
++
++// Add a filled, anti-aliased outline to an 8-bit coverage image. Returns the pixels it could have touched.
++Box Fill(const Point* points, int count, uint8_t* coverage, int width, int height);
++
++}  // namespace stackchan::lipsync
+diff --git a/firmware/main/stackchan/lipsync/viseme.h b/firmware/main/stackchan/lipsync/viseme.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..5b56a1ca0f834970d2dd069c8bcb57a4cb08e64f
+--- /dev/null
++++ b/firmware/main/stackchan/lipsync/viseme.h
+@@ -0,0 +1,99 @@
++/*
++ * Saga lip-sync: the mouth poses that arrive with speech audio, and when each one is heard.
++ * Plain C++ with no ESP-IDF or LVGL, so the host tests cover it.
++ *
++ * SPDX-License-Identifier: MIT
++ */
++#pragma once
++#include <algorithm>
++#include <array>
++#include <atomic>
++#include <cstddef>
++#include <cstdint>
++#include <mutex>
++
++namespace stackchan::lipsync {
++
++// One pose per 40 ms of speech. The bridge chooses them from the phonemes its voice speaks.
++enum class Viseme : uint8_t { Rest, Closed, Narrow, EE, AH, OO, EH, Schwa, OH };
++inline constexpr int kVisemes = 9;
++inline constexpr uint16_t kNoVisemes = 0xFFFF;  // audio that came without poses
++
++// In a session that negotiated saga_viseme_v1, each audio payload starts with a big-endian word 0x0ABC:
++// the poses for the first, second and last third of the frame. Opus data follows.
++inline bool ParseVisemes(const uint8_t* payload, size_t size, uint16_t& visemes)
++{
++    if (size < 3) return false;  // the word and at least one byte of Opus
++    const uint16_t word = static_cast<uint16_t>(payload[0] << 8 | payload[1]);
++    for (int shift = 0; shift < 12; shift += 4) {
++        if ((word >> shift & 0xF) >= kVisemes) return false;
++    }
++    if (word >> 12) return false;
++    visemes = word;
++    return true;
++}
++
++// Only the speaker task publishes frames, as it starts writing PCM to the codec. Their poses expire
++// at the estimated speaker time even if the decoder resets while the final samples are still in DMA.
++class VisemeClock {
++public:
++    static constexpr int64_t kOutputLatencyUs = 10'000;
++    static constexpr int64_t kPictureLeadUs = 60'000;
++
++    // Whether the server sends poses with this session's audio.
++    void SetEnabled(bool enabled) { enabled_ = enabled; }
++    bool enabled() const { return enabled_; }
++
++    // The speaker task is about to write a frame lasting duration_us that came with these poses.
++    void Play(uint16_t visemes, int64_t duration_us, int64_t now_us)
++    {
++        if (duration_us <= 0) return;
++        std::lock_guard lock(mutex_);
++        const int64_t start_us = std::max(now_us + kOutputLatencyUs, end_us_);
++        end_us_ = start_us + duration_us;
++        if (visemes == kNoVisemes) return;  // Plain PCM takes speaker time too.
++
++        auto& previous = frames_[latest_];
++        int64_t show_us = std::max(now_us, start_us - kPictureLeadUs);
++        if (previous.visemes != 0) {
++            // Give all three speech slots their full duration. A frame of REST can absorb a change in lead.
++            show_us = std::max(show_us, previous.show_us + previous.duration_us);
++        }
++        previous.until_us = std::min(previous.until_us, show_us);
++        latest_ = (latest_ + 1) % frames_.size();
++        frames_[latest_] = {show_us, duration_us, end_us_, visemes};
++    }
++
++    // The pose to draw on this UI tick. Hold the last slot until its audio ends or the next pose begins.
++    bool At(int64_t time_us, Viseme& pose) const
++    {
++        std::lock_guard lock(mutex_);
++        for (const auto& frame : frames_) {
++            if (time_us >= frame.show_us && time_us < frame.until_us) {
++                const auto third = std::min<int64_t>(2, (time_us - frame.show_us) * 3 / frame.duration_us);
++                pose = static_cast<Viseme>(frame.visemes >> (8 - 4 * third) & 0xF);
++                return true;
++            }
++        }
++        return false;
++    }
++
++private:
++    struct Frame {
++        int64_t show_us = 0, duration_us = 0, until_us = 0;
++        uint16_t visemes = 0;
++    };
++    mutable std::mutex mutex_;
++    std::array<Frame, 4> frames_{};  // the frame playing, and the one or two written behind it
++    size_t latest_ = 0;
++    int64_t end_us_ = 0;
++    std::atomic<bool> enabled_{false};
++};
++
++inline VisemeClock& Visemes()
++{
++    static VisemeClock clock;
++    return clock;
++}
++
++}  // namespace stackchan::lipsync
+diff --git a/firmware/main/stackchan/motion/motion.cpp b/firmware/main/stackchan/motion/motion.cpp
+index 21e54683bcf08b8f9b5754e3e4cc87c0589cf62d..7380bd84ae7fda88711938888f9cc89edec269da 100644
+--- a/firmware/main/stackchan/motion/motion.cpp
++++ b/firmware/main/stackchan/motion/motion.cpp
+@@ -17,10 +17,19 @@ void Motion::init()
+ 
+ void Motion::update()
+ {
++    std::unique_lock lock(_head_update_mutex, std::try_to_lock);
++    if (!lock) return;  // A still photo owns the head. Queued targets resume on the next tick.
+     _yaw_servo->update();
+     _pitch_servo->update();
+ }
+ 
++std::unique_lock<std::mutex> Motion::tryHoldStillForPhoto()
++{
++    std::unique_lock lock(_head_update_mutex, std::try_to_lock);
++    if (!lock || isMoving()) return {};
++    return lock;
++}
++
+ Servo& Motion::yawServo()
+ {
+     return *_yaw_servo;
+diff --git a/firmware/main/stackchan/motion/motion.h b/firmware/main/stackchan/motion/motion.h
+index 871d69f523d01720ed7ed46579f978d13d61a759..d2093b3363a67f78cb6bce895ede3691ca87db7b 100644
+--- a/firmware/main/stackchan/motion/motion.h
++++ b/firmware/main/stackchan/motion/motion.h
+@@ -8,6 +8,7 @@
+ #include <smooth_ui_toolkit.hpp>
+ #include <uitk/short_namespace.hpp>
+ #include <memory>
++#include <mutex>
+ 
+ namespace stackchan::motion {
+ 
+@@ -149,6 +150,7 @@ public:
+     void lookAtPoint(float x, float y, float z, int speed = 500);
+ 
+     bool isMoving();
++    std::unique_lock<std::mutex> tryHoldStillForPhoto();
+     uitk::Vector2i getCurrentAngles();
+     int getCurrentYawAngle();
+     int getCurrentPitchAngle();
+@@ -160,6 +162,7 @@ public:
+     bool isModifyLocked();
+ 
+ private:
++    std::mutex _head_update_mutex;
+     std::unique_ptr<Servo> _yaw_servo;
+     std::unique_ptr<Servo> _pitch_servo;
+     bool _is_modify_locked = false;
+diff --git a/firmware/main/stackchan/motion/servo.cpp b/firmware/main/stackchan/motion/servo.cpp
+index cfbefe0e99067133fb8a2e08913dc6be1816c638..64725057d76deec54eff6842461f3de572cf1168 100644
+--- a/firmware/main/stackchan/motion/servo.cpp
++++ b/firmware/main/stackchan/motion/servo.cpp
+@@ -5,6 +5,8 @@
+  */
+ #include "servo.h"
+ #include <hal/hal.h>
++#include <algorithm>
++#include <cmath>
+ 
+ using namespace uitk;
+ 
+@@ -37,14 +39,18 @@ void Servo::init()
+ 
+ void Servo::update()
+ {
+-    // Keep update in at most 50Hz
+-    if (GetHAL().millis() - _last_tick < 20) {
++    // The 20 ms voice clock can wake early after jitter or a missed deadline.
++    const auto now = GetHAL().millis();
++    if (now - _last_tick < (_externally_clocked ? 10u : 20u)) {
+         return;
+     }
+-    _last_tick = GetHAL().millis();
++    _last_tick = now;
++    if (gestureRunning()) {
++        update_gesture();
++    }
+ 
+     // Apply animation
+-    if (!_angle_anim.done()) {
++    else if (!_angle_anim.done()) {
+         _angle_anim.updateWithDelta(0.02f);  // Fixed delta time for consistency
+         set_angle_impl(static_cast<int>(_angle_anim.directValue()));
+     }
+@@ -55,13 +61,11 @@ void Servo::update()
+         set_angle_impl(_angle_anim.end);
+     }
+ 
+-    // Auto release torque on rest
+-    else if (_auto_torque_release_enabled && !isMoving()) {
+-        if (GetHAL().millis() - _last_torque_check_tick > 200) {
+-            if (getTorqueEnabled()) {
+-                setTorqueEnabled(false);
+-            }
+-            _last_torque_check_tick = GetHAL().millis();
++    // Poll each servo at most every 250 ms for auto-release. Only a powered servo needs a motion read.
++    else if (_auto_torque_release_enabled && now - _last_torque_check_tick >= 250) {
++        _last_torque_check_tick = now;
++        if (getTorqueEnabled() && !isMoving()) {
++            setTorqueEnabled(false);
+         }
+     }
+ }
+@@ -94,7 +98,7 @@ int Servo::getCurrentAngle()
+ 
+ bool Servo::isMoving()
+ {
+-    return _angle_anim.done() == false || is_moving_impl();
++    return gestureRunning() || _angle_anim.done() == false || is_moving_impl();
+ }
+ 
+ void Servo::apply_default_spring_options()
+@@ -107,6 +111,10 @@ void Servo::apply_default_spring_options()
+ 
+ void Servo::update_angle_anim_target(int angle)
+ {
++    if (gestureRunning()) {
++        _gesture_state = "cancelled";
++        stop_motion_at_angle(_last_command);
++    }
+     angle = uitk::clamp(angle, _angle_limit.x, _angle_limit.y);
+ 
+     if (_auto_angle_sync_enabled) {
+@@ -118,11 +126,137 @@ void Servo::update_angle_anim_target(int angle)
+ 
+ void Servo::stop_motion_at_angle(int angle)
+ {
++    if (gestureRunning()) {
++        _gesture_state = "stalled";  // The hardware driver has tightened its travel limit.
++    }
+     angle = uitk::clamp(angle, _angle_limit.x, _angle_limit.y);
+     _angle_anim.teleport(angle);
+     _snap_to_target_on_rest = false;
+ }
+ 
++std::string_view Servo::startGesture(int id, bool nod)
++{
++    if (id == _gesture_id) return _gesture_state;
++    if (gestureRunning()) return "busy";
++
++    _gesture_id = id;
++    int measured;
++    if (!readMeasuredAngle(measured) && !readMeasuredAngle(measured)) return _gesture_state = "no_feedback";
++
++    const int low = std::max(_angle_limit.x, nod ? 50 : -1280);
++    const int high = std::min(_angle_limit.y, nod ? 850 : 1280);
++    constexpr int span = 80;
++    if (high - low < span) return _gesture_state = "limited";
++    const int start = std::clamp(measured, low, high);
++    const int dip = start - low >= span ? start - span : start + span;
++    if (nod && dip > high) return _gesture_state = "limited";
++    const int first = nod ? dip : std::max(low, start - span);
++    const int second = nod ? start : std::min(high, start + span);
++
++    _waypoints[0] = measured;
++    _waypoint_count = 1;
++    auto append = [this](int angle) {
++        if (angle != _waypoints[_waypoint_count - 1]) _waypoints[_waypoint_count++] = angle;
++    };
++    for (int repeat = 0; repeat < kGestureRepeats; ++repeat) {
++        append(first);
++        append(second);
++    }
++    append(start);
++    _stroke = 1;
++    _frame = 0;
++    _last_command = measured;
++    _feedback_retry_since.reset();
++    stop_motion_at_angle(measured);
++    setTorqueEnabled(true);
++    return _gesture_state = "running";
++}
++
++std::string_view Servo::gestureStatus(int id, bool cancel)
++{
++    if (id != _gesture_id) return "unknown";
++    if (cancel) cancelGesture();
++    return _gesture_state;
++}
++
++void Servo::cancelGesture()
++{
++    if (gestureRunning()) {
++        int hold = _feedback_retry_since ? _feedback_hold : _last_command;
++        readMeasuredAngle(hold);
++        finish_gesture("cancelled", hold);
++    }
++}
++
++void Servo::record_write_tick()
++{
++    // Track transmit time so pre-write delays prevent bunched writes, while slow acks keep the next frame.
++    if (_externally_clocked) _last_tick = GetHAL().millis();
++}
++
++void Servo::finish_gesture(std::string_view state, int hold_angle)
++{
++    _gesture_state = state;
++    hold_angle = std::clamp(hold_angle, _angle_limit.x, _angle_limit.y);
++    stop_motion_at_angle(hold_angle);
++    write_gesture_angle(hold_angle);
++}
++
++void Servo::write_gesture_angle(int angle)
++{
++    _last_command = angle;
++    record_write_tick();
++    set_angle_impl(angle);
++    _last_torque_check_tick = GetHAL().millis();  // Let the last write settle before stock auto-release.
++}
++
++void Servo::update_gesture()
++{
++    constexpr unsigned frames_per_stroke = 20;  // 400 ms per stroke at 50 Hz.
++    if (_frame == frames_per_stroke) {
++        // Give an early or missing endpoint read one fresh sample after a 20 ms WritePos interval.
++        if (_feedback_retry_since && GetHAL().millis() - *_feedback_retry_since < 20) return;
++        const int target = _waypoints[_stroke];
++        int measured;
++        const bool valid = readMeasuredAngle(measured);
++        if (!valid || std::abs(measured - target) > 20) {
++            if (!_feedback_retry_since) {
++                _feedback_retry_since = GetHAL().millis();
++                _feedback_hold = valid ? measured : _last_command;
++                return;
++            }
++            if (!valid) {
++                finish_gesture("no_feedback", _feedback_hold);
++                return;
++            }
++            // Allow load error only after real travel in the commanded direction.
++            // Keep the final return to the starting pose within 2 degrees.
++            const int start = _waypoints[_stroke - 1];
++            const int stroke = target - start;
++            const int length = std::abs(stroke);
++            const int progress = stroke > 0 ? measured - start : start - measured;
++            if (_stroke + 1 == _waypoint_count || std::abs(measured - target) > std::min(40, length / 2) ||
++                2 * progress < length) {
++                finish_gesture("missed_target", measured);
++                return;
++            }
++        }
++        _feedback_retry_since.reset();
++        if (++_stroke == _waypoint_count) {
++            finish_gesture("done", _last_command);
++            return;
++        }
++        _waypoints[_stroke - 1] = measured;  // Interpolate the next stroke from the actual pose.
++        _frame = 0;
++    }
++
++    const int from = _waypoints[_stroke - 1];
++    const int to = _waypoints[_stroke];
++    const float phase = static_cast<float>(++_frame) / frames_per_stroke;
++    const float weight = 0.5f * (1.0f - std::cos(3.14159265f * phase));
++    write_gesture_angle(from + std::lround((to - from) * weight));
++}
++
+ uitk::SpringOptions_t Servo::map_speed_to_spring_options(int speed)
+ {
+     speed = uitk::clamp(speed, 0, 1000);
+diff --git a/firmware/main/stackchan/motion/servo.h b/firmware/main/stackchan/motion/servo.h
+index f621c64dd35fa63ef75b707a243fe1a6450c1f8d..09ec61d3679a882e01fc9511b0957b47cb120352 100644
+--- a/firmware/main/stackchan/motion/servo.h
++++ b/firmware/main/stackchan/motion/servo.h
+@@ -7,6 +7,9 @@
+ #include <smooth_ui_toolkit.hpp>
+ #include <uitk/short_namespace.hpp>
+ #include <cstdint>
++#include <array>
++#include <optional>
++#include <string_view>
+ 
+ namespace stackchan::motion {
+ 
+@@ -30,6 +33,15 @@ public:
+      */
+     virtual void update();
+ 
++    void setExternallyClocked() { _externally_clocked = true; }
++
++    // Angles use tenths of a degree. Native gestures require physical position feedback.
++    virtual bool readMeasuredAngle(int& angle) { return false; }
++    bool gestureRunning() const { return _gesture_state == "running"; }
++    std::string_view startGesture(int id, bool nod);
++    std::string_view gestureStatus(int id, bool cancel);
++    void cancelGesture();
++
+     /**
+      * @brief Move to angle
+      *
+@@ -178,7 +190,25 @@ protected:
+     void apply_default_spring_options();
+     void update_angle_anim_target(int angle);
+     void stop_motion_at_angle(int angle);
++    void record_write_tick();
+     uitk::SpringOptions_t map_speed_to_spring_options(int speed);
++
++private:
++    bool _externally_clocked = false;
++    int _gesture_id = 0;
++    std::string_view _gesture_state = "unknown";
++    static constexpr int kGestureRepeats = 2;
++    std::array<int, 2 * kGestureRepeats + 2> _waypoints{};  // Start, two endpoints per cycle, return.
++    unsigned _waypoint_count = 0;
++    unsigned _stroke = 0;
++    unsigned _frame = 0;
++    int _last_command = 0;
++    int _feedback_hold = 0;  // Best known pose while an endpoint retry is pending.
++    std::optional<uint32_t> _feedback_retry_since;
++
++    void update_gesture();
++    void write_gesture_angle(int angle);
++    void finish_gesture(std::string_view state, int hold_angle);
+ };
+ 
+ }  // namespace stackchan::motion
+diff --git a/firmware/patches/xiaozhi-esp32.patch b/firmware/patches/xiaozhi-esp32.patch
+index 1bad4f51c78e28af194daae348cb669d75b6fc30..2dd758e3d82a36f0b13b99ce43955b70775cf021 100644
+--- a/firmware/patches/xiaozhi-esp32.patch
++++ b/firmware/patches/xiaozhi-esp32.patch
+@@ -1,5 +1,5 @@
+ diff --git a/main/application.cc b/main/application.cc
+-index 31de205..50096d8 100644
++index 31de2051456cbea1be06d338ebb5c04df7966fe3..5df605c3d0d77bf3509552353cbf600d08f1bd5b 100644
+ --- a/main/application.cc
+ +++ b/main/application.cc
+ @@ -1,4 +1,5 @@
+@@ -8,17 +8,89 @@ index 31de205..50096d8 100644
+  #include "assets.h"
+  #include "assets/lang_config.h"
+  #include "audio_codec.h"
+-@@ -442,6 +443,7 @@ void Application::CheckAssetsVersion() {
++@@ -18,6 +19,8 @@
++ #include <cJSON.h>
++ #include <cstring>
++ #include <limits>
+++#include <future>
+++#include <hal/board/hal_bridge.h>
++ 
++ #define TAG "Application"
++ 
++@@ -257,6 +260,7 @@ void Application::Run() {
++ 
++         if (bits & MAIN_EVENT_VAD_CHANGE) {
++             if (GetDeviceState() == kDeviceStateListening) {
+++                last_voice_us_ = esp_timer_get_time();
++                 auto led = Board::GetInstance().GetLed();
++                 led->OnStateChanged();
++             }
++@@ -275,6 +279,7 @@ void Application::Run() {
++             clock_ticks_++;
++             auto display = Board::GetInstance().GetDisplay();
++             display->UpdateStatusBar();
+++            CheckBatteryReminder();
++ 
++             // Print debug info every 10 seconds
++             if (clock_ticks_ % 10 == 0) {
++@@ -440,22 +445,24 @@ void Application::CheckAssetsVersion() {
++ }
++ 
+  void Application::CheckNewVersion() {
+-     const int MAX_RETRY = 10;
++-    const int MAX_RETRY = 10;
+++    // Saga: the retries a voice connection gets, then voice starts on the saved bridge settings.
+++    // Upstream's ten took about 85 minutes of backoff, with voice unavailable throughout.
+++    const int MAX_RETRY = std::size(kBridgeRetryDelaysSec);
+      int retry_count = 0;
++-    int retry_delay = 10;  // Initial retry delay in seconds
+ +    int challenge_rounds = 0;
+-     int retry_delay = 10;  // Initial retry delay in seconds
+  
+      auto& board = Board::GetInstance();
+-@@ -499,15 +501,18 @@ void Application::CheckNewVersion() {
++     while (true) {
++         auto display = board.GetDisplay();
++-        display->SetStatus(Lang::Strings::CHECKING_NEW_VERSION);
+++        display->SetStatus(Lang::Strings::CONNECTING);
++ 
++         auto check = ota_->CheckVersion();
++         if (!check) {
++-            retry_count++;
++             if (retry_count >= MAX_RETRY) {
++                 ESP_LOGE(TAG, "Too many retries, exit version check");
++                 return;
++             }
+++            const int retry_delay = kBridgeRetryDelaysSec[retry_count++];
++ 
++             const auto& err = check.error();
++             char error_message[160];
++@@ -468,7 +475,7 @@ void Application::CheckNewVersion() {
++ 
++             char buffer[320];
++             int alert_message_length =
++-                snprintf(buffer, sizeof(buffer), Lang::Strings::CHECK_NEW_VERSION_FAILED,
+++                snprintf(buffer, sizeof(buffer), "%s (%d s): %s", Lang::Strings::SERVER_NOT_CONNECTED,
++                          retry_delay, error_message);
++             if (alert_message_length < 0 ||
++                 alert_message_length >= static_cast<int>(sizeof(buffer))) {
++@@ -484,30 +491,28 @@ void Application::CheckNewVersion() {
++                     break;
++                 }
++             }
++-            retry_delay *= 2;  // Double the retry delay
++             continue;
++         }
++         retry_count = 0;
++-        retry_delay = 10;  // Reset retry delay
++ 
++         if (ota_->HasNewVersion()) {
++-            if (UpgradeFirmware(ota_->GetFirmwareUrl(), ota_->GetFirmwareVersion())) {
++-                return;  // This line will never be reached after reboot
++-            }
++-            // If upgrade failed, continue to normal operation
+++            ESP_LOGI(TAG, "Skipping startup firmware update to %s. Use Setup to update manually.",
+++                     ota_->GetFirmwareVersion().c_str());
++         }
+  
+-         // No new version, mark the current version as valid
++-        // No new version, mark the current version as valid
+          ota_->MarkCurrentVersionValid();
+ -        if (!ota_->HasActivationCode() && !ota_->HasActivationChallenge()) {
+ +        if (ota_->RequiresAppBinding()) {
+@@ -39,7 +111,48 @@ index 31de205..50096d8 100644
+          }
+  
+          // This will block the loop until the activation is done or timeout
+-@@ -725,30 +730,6 @@ void Application::InitializeProtocol() {
++@@ -533,15 +538,18 @@ void Application::InitializeProtocol() {
++     auto display = board.GetDisplay();
++     auto codec = board.GetAudioCodec();
++ 
++-    display->SetStatus(Lang::Strings::LOADING_PROTOCOL);
++-
++     if (ota_->HasMqttConfig()) {
++         protocol_ = std::make_unique<MqttProtocol>();
++     } else if (ota_->HasWebsocketConfig()) {
++         protocol_ = std::make_unique<WebsocketProtocol>();
++     } else {
++-        ESP_LOGW(TAG, "No protocol specified in the OTA config, using MQTT");
++-        protocol_ = std::make_unique<MqttProtocol>();
+++        // Saga: the gateway did not answer this boot, so use the bridge settings an earlier boot
+++        // saved. The upstream MQTT fallback reaches the stock cloud on a robot that once ran stock
+++        // firmware, because its MQTT settings are still saved.
+++        // ESP_LOGW(TAG, "No protocol specified in the OTA config, using MQTT");
+++        // protocol_ = std::make_unique<MqttProtocol>();
+++        ESP_LOGW(TAG, "No gateway config, using the saved WebSocket settings");
+++        protocol_ = std::make_unique<WebsocketProtocol>();
++     }
++ 
++     protocol_->OnConnected([this]() { DismissAlert(); });
++@@ -570,6 +578,7 @@ void Application::InitializeProtocol() {
++     protocol_->OnAudioChannelClosed([this, &board]() {
++         board.SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
++         Schedule([this]() {
+++            if (battery_request_id_) EndBatteryReminder(false);
++             auto display = Board::GetInstance().GetDisplay();
++             display->SetChatMessage("system", "");
++             SetDeviceState(kDeviceStateIdle);
++@@ -623,6 +632,9 @@ void Application::InitializeProtocol() {
++             }
++             if (strcmp(state->valuestring, "start") == 0) {
++                 Schedule([this]() {
+++                    if (battery_request_id_) {
+++                        EndBatteryReminder(true);
+++                    }
++                     aborted_ = false;
++                     SetDeviceState(kDeviceStateSpeaking);
++                 });
++@@ -725,30 +737,6 @@ void Application::InitializeProtocol() {
+      protocol_->Start();
+  }
+  
+@@ -70,7 +183,7 @@ index 31de205..50096d8 100644
+  void Application::Alert(const char* status, const char* message, const char* emotion,
+                          const std::string_view& sound) {
+      ESP_LOGW(TAG, "Alert [%s] %s: %s", emotion, status, message);
+-@@ -833,6 +814,7 @@ void Application::ContinueOpenAudioChannel(ListeningMode mode) {
++@@ -833,6 +821,7 @@ void Application::ContinueOpenAudioChannel(ListeningMode mode) {
+          if (!protocol_->OpenAudioChannel()) {
+              // Return to idle so the device is not stuck in the connecting
+              // state (not every failure path reports a network error)
+@@ -78,7 +191,7 @@ index 31de205..50096d8 100644
+              SetDeviceState(kDeviceStateIdle);
+              return;
+          }
+-@@ -970,6 +952,7 @@ void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
++@@ -970,6 +959,7 @@ void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
+              // Return to idle so the device is not stuck in the connecting
+              // state (not every failure path reports a network error), and
+              // wake word detection is re-enabled by the idle state handler.
+@@ -86,11 +199,209 @@ index 31de205..50096d8 100644
+              SetDeviceState(kDeviceStateIdle);
+              return;
+          }
++@@ -985,9 +975,9 @@ void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
++     protocol_->SendWakeWordDetected(wake_word);
++     SetListeningMode(GetDefaultListeningMode());
++ #else
++-    // Set flag to play popup sound after state changes to listening
++-    // (PlaySound here would be cleared by ResetDecoder in EnableVoiceProcessing)
++-    play_popup_on_listening_ = true;
+++    // Saga: the bridge answers the wake word with a spoken greeting, so it gets the words but not the audio.
+++    // The greeting takes the place of the popup sound, which its "tts start" would cut short.
+++    protocol_->SendWakeWordDetected(wake_word);
++     SetListeningMode(GetDefaultListeningMode());
++ #endif
++ }
++@@ -1014,7 +1004,7 @@ void Application::HandleStateChangedEvent() {
++                 display->SetStatus(Lang::Strings::STANDBY);
++                 display->ClearChatMessages();  // Clear messages first
++                 display->SetEmotion(
++-                    "neutral");  // Then set emotion (wechat mode checks child count)
+++                    hal_bridge::board_get_reminder_power().sleeping ? "sleepy" : "neutral");
++             }
++             audio_service_.EnableVoiceProcessing(false);
++             audio_service_.EnableWakeWordDetection(true);
++@@ -1025,6 +1015,7 @@ void Application::HandleStateChangedEvent() {
++             display->SetChatMessage("system", "");
++             break;
++         case kDeviceStateListening:
+++            last_voice_us_ = esp_timer_get_time();
++             display->SetStatus(Lang::Strings::LISTENING);
++             display->SetEmotion("neutral");
++ 
++@@ -1055,6 +1046,7 @@ void Application::HandleStateChangedEvent() {
++             break;
++         case kDeviceStateNotifying:
++             display->SetStatus(Lang::Strings::SPEAKING);
+++            if (battery_request_id_) display->SetEmotion("sad");
++             audio_service_.EnableVoiceProcessing(false);
++             audio_service_.EnableWakeWordDetection(audio_service_.IsAfeWakeWord());
++             break;
++@@ -1098,6 +1090,99 @@ void Application::ConfigureWakeWordForListening() {
++ #endif
++ }
++ 
+++bool Application::BatteryGap() {
+++    const auto state = GetDeviceState();
+++    if (!audio_service_.IsPlaybackIdle()) return false;
+++    return state == kDeviceStateIdle ||
+++        (state == kDeviceStateListening && listening_mode_ != kListeningModeManualStop &&
+++         !IsVoiceDetected() && esp_timer_get_time() - last_voice_us_ >= 3000000);
+++}
+++
+++void Application::CheckBatteryReminder() {
+++    const auto now = esp_timer_get_time();
+++    const auto power = hal_bridge::board_get_reminder_power();
+++    const int stage = power.WarningStage();
+++    auto display = Board::GetInstance().GetDisplay();
+++    if (battery_face_until_us_ && GetDeviceState() != kDeviceStateIdle) battery_face_until_us_ = 0;
+++    if (battery_face_until_us_ && (now >= battery_face_until_us_ || !stage)) {
+++        if (!power.sleeping) display->SetEmotion("neutral");
+++        battery_face_until_us_ = 0;
+++    }
+++    if (power.external_power) battery_warnings_ = {};
+++    if (battery_request_id_ && (power.external_power || power.sleeping)) {
+++        EndBatteryReminder(true);
+++    }
+++    if (!stage || battery_request_id_ || notify_player_.IsBusy() || !BatteryGap()) return;
+++
+++    using Attempt = hal_bridge::BatteryWarnings::Attempt;
+++    auto attempt = battery_warnings_.NextAttempt(stage, now);
+++    if (attempt == Attempt::None) return;
+++    Settings settings("websocket", false);
+++    auto url = settings.GetString("url");
+++    auto token = settings.GetString("token");
+++    if (attempt == Attempt::First && GetDeviceState() == kDeviceStateIdle) {
+++        display->SetEmotion("sad");
+++        battery_face_until_us_ = now + 4000000;
+++    }
+++    if (!url.ends_with("/xiaozhi/ws") || token.empty()) return;
+++    if (url.starts_with("wss://")) url.replace(0, 3, "https");
+++    else if (url.starts_with("ws://")) url.replace(0, 2, "http");
+++    else return;
+++    url.replace(url.size() - 2, 2, "battery/" + std::to_string(power.level) +
+++                "?played=" + std::to_string(battery_reminders_played_));
+++    if (!token.starts_with("Bearer ")) token = "Bearer " + token;
+++    if (++notification_playback_id_ == 0) ++notification_playback_id_;
+++    battery_request_id_ = notification_playback_id_;
+++    bool started = notify_player_.Start(std::move(url), {}, battery_request_id_, {},
+++        [this](uint32_t id, bool success) {
+++            Schedule([this, id, success]() {
+++                if (id != battery_request_id_) return;
+++                if (success) {
+++                    battery_warnings_.spoken_stage = battery_warnings_.stage;
+++                    ++battery_reminders_played_;
+++                }
+++                EndBatteryReminder(true);
+++            });
+++        },
+++        [this](uint32_t id, int status) {
+++            // The HTTP worker stays off the voice loop while the bridge thinks and synthesizes.
+++            auto grant = std::make_shared<std::promise<bool>>();
+++            auto result = grant->get_future();
+++            Schedule([this, id, status, grant]() { grant->set_value(BeginBatteryPlayback(id, status)); });
+++            return result.get();
+++        }, std::move(token));
+++    if (!started) battery_request_id_ = 0;
+++}
+++
+++bool Application::BeginBatteryPlayback(uint32_t id, int status) {
+++    if (id != battery_request_id_) return false;
+++    if (hal_bridge::board_get_reminder_power().WarningStage() != battery_warnings_.stage) return false;
+++    if (status == 409 || !BatteryGap()) {
+++        battery_warnings_.retry_after_us = esp_timer_get_time() + 5000000;
+++        return false;
+++    }
+++    if (status != 200) return false;
+++    battery_resume_listening_ = GetDeviceState() == kDeviceStateListening;
+++    battery_playing_from_idle_.store(!battery_resume_listening_);
+++    if (!SetDeviceState(kDeviceStateNotifying)) return false;
+++    audio_service_.EnableVoiceProcessing(false);
+++    audio_service_.ResetDecoder();
+++    battery_face_until_us_ = 0;
+++    return true;
+++}
+++
+++void Application::EndBatteryReminder(bool resume) {
+++    battery_request_id_ = 0;
+++    notify_player_.Stop();
+++    if (GetDeviceState() == kDeviceStateNotifying) {
+++        audio_service_.ResetDecoder();
+++        SetDeviceState(resume && battery_resume_listening_ && protocol_ && protocol_->IsAudioChannelOpened()
+++                           ? kDeviceStateListening : kDeviceStateIdle);
+++    }
+++    battery_playing_from_idle_.store(false);
+++    battery_resume_listening_ = false;
+++}
+++
++ void Application::StartNotification(std::string audio_url, std::vector<NotifySubtitle> subtitles) {
++     if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy()) {
++         ESP_LOGW(TAG, "Ignoring notify message while device is busy");
++@@ -1145,6 +1230,10 @@ void Application::StartNotification(std::string audio_url, std::vector<NotifySub
++ }
++ 
++ void Application::StopNotification() {
+++    if (battery_request_id_) {
+++        EndBatteryReminder(false);
+++        return;
+++    }
++     notify_player_.Stop();
++     audio_service_.ResetDecoder();
++     auto& board = Board::GetInstance();
+ diff --git a/main/application.h b/main/application.h
+-index f2b9a00..68f01d1 100644
++index f2b9a00296fb49a588cfc2eaa5b75b80233f740e..9d88dee09c02f438311a9b76ff8340f7f07e4e79 100644
+ --- a/main/application.h
+ +++ b/main/application.h
+-@@ -180,7 +180,6 @@ private:
++@@ -12,6 +12,7 @@
++ #include <memory>
++ #include <functional>
++ #include <cstdint>
+++#include <atomic>
++ #include <vector>
++ 
++ #include "protocol.h"
++@@ -20,6 +21,7 @@
++ #include "device_state.h"
++ #include "device_state_machine.h"
++ #include "notify/notify_player.h"
+++#include <hal/board/battery_warnings.h>
++ 
++ // Main event bits
++ #define MAIN_EVENT_SCHEDULE             (1 << 0)
++@@ -112,6 +114,7 @@ public:
++     void WakeWordInvoke(const std::string& wake_word);
++     bool UpgradeFirmware(const std::string& url, const std::string& version = "");
++     bool CanEnterSleepMode();
+++    bool IsPlayingIdleBatteryReminder() const { return battery_playing_from_idle_.load(); }
++     void SendMcpMessage(const std::string& payload);
++     void RegisterMcpBroadcastCallback(std::function<void(const std::string&)> callback);
++     void SetAecMode(AecMode mode);
++@@ -142,6 +145,13 @@ private:
++     AudioService audio_service_;
++     NotifyPlayer notify_player_;
++     uint32_t notification_playback_id_ = 0;
+++    uint32_t battery_request_id_ = 0;
+++    uint32_t battery_reminders_played_ = 0;
+++    hal_bridge::BatteryWarnings battery_warnings_;
+++    int64_t battery_face_until_us_ = 0;
+++    int64_t last_voice_us_ = 0;
+++    bool battery_resume_listening_ = false;
+++    std::atomic_bool battery_playing_from_idle_{false};  // also read by the power-save timer
++     std::unique_ptr<Ota> ota_;
++ 
++     std::function<void(const std::string&)> mcp_broadcast_callback_;
++@@ -171,6 +181,10 @@ private:
++     void ConfigureWakeWordForListening();
++     void StartNotification(std::string audio_url, std::vector<NotifySubtitle> subtitles);
++     void StopNotification();
+++    bool BatteryGap();
+++    void CheckBatteryReminder();
+++    bool BeginBatteryPlayback(uint32_t id, int status);
+++    void EndBatteryReminder(bool resume);
++     void HandleNotificationFinished(uint32_t playback_id, bool success);
++ 
++     // Activation task (runs in background)
++@@ -180,7 +194,6 @@ private:
+      void CheckAssetsVersion();
+      void CheckNewVersion();
+      void InitializeProtocol();
+@@ -98,8 +409,80 @@ index f2b9a00..68f01d1 100644
+      void SetListeningMode(ListeningMode mode);
+      ListeningMode GetDefaultListeningMode() const;
+      
++diff --git a/main/assets/locales/en-US/language.json b/main/assets/locales/en-US/language.json
++index 8bb764a6c604af2c275da59856e216f42e8cbdfb..8e341cebb7b0286d54cf151e55c6e04d1be324d5 100644
++--- a/main/assets/locales/en-US/language.json
+++++ b/main/assets/locales/en-US/language.json
++@@ -29,6 +29,7 @@
++         "SPEAKING": "Speaking...",
++         "SERVER_NOT_FOUND": "Looking for available service",
++         "SERVER_NOT_CONNECTED": "Unable to connect to service, please try again later",
+++        "BRIDGE_RETRY": "Bridge not reachable, retry %d/%d in %d s",
++         "SERVER_TIMEOUT": "Waiting for response timeout",
++         "SERVER_ERROR": "Sending failed, please check the network",
++         "CONNECT_TO_HOTSPOT": "Hotspot: ",
++diff --git a/main/audio/audio_service.cc b/main/audio/audio_service.cc
++index 7f7582b5e0c75590fb324b87c72f6ce75395d8de..65d7aaf5eaeed9e0befad4211bbb2c287ef3c016 100644
++--- a/main/audio/audio_service.cc
+++++ b/main/audio/audio_service.cc
++@@ -1,6 +1,7 @@
++ #include "audio_service.h"
++ #include <esp_log.h>
++ #include <cstring>
+++#include <stackchan/lipsync/viseme.h>
++ 
++ #define RATE_CVT_CFG(_src_rate, _dest_rate, _channel)                                        \
++     (esp_ae_rate_cvt_cfg_t) {                                                                \
++@@ -160,14 +161,15 @@ void AudioService::Start() {
++         "audio_output", 2048, this, 4, &audio_output_task_handle_);
++ #endif
++ 
++-    /* Start the opus codec task */
+++    /* Start the opus codec task. It runs above StackChan's display and motion tasks (priority 3)
+++       so that face redraws cannot starve playback; it needs only a few ms per frame. */
++     xTaskCreate(
++         [](void* arg) {
++             AudioService* audio_service = (AudioService*)arg;
++             audio_service->OpusCodecTask();
++             vTaskDelete(NULL);
++         },
++-        "opus_codec", 2048 * 12, this, 2, &opus_codec_task_handle_);
+++        "opus_codec", 2048 * 12, this, 4, &opus_codec_task_handle_);
++ }
++ 
++ void AudioService::Stop() {
++@@ -348,6 +350,9 @@ void AudioService::AudioOutputTask() {
++             callbacks_.on_playback_progress(task.playback_id, task.media_position_ms);
++         }
++ 
+++        // Saga lip-sync: tell the face which mouth poses this frame carries, as its samples go to the speaker.
+++        stackchan::lipsync::Visemes().Play(
+++            task.visemes, 1'000'000LL * task.pcm.size() / codec_->output_sample_rate(), esp_timer_get_time());
++         codec_->OutputData(task.pcm);
++ 
++         /* Update the last output time */
++@@ -405,6 +410,7 @@ void AudioService::OpusCodecTask() {
++             task.timestamp = packet->timestamp;
++             task.playback_id = packet->playback_id;
++             task.media_position_ms = packet->media_position_ms;
+++            task.visemes = packet->visemes;
++ 
++             SetDecodeSampleRate(packet->sample_rate, packet->frame_duration);
++             bool decoded = false;
++diff --git a/main/audio/audio_service.h b/main/audio/audio_service.h
++index f8b510f62597a92933d8debf37d2c83f5f8157bc..aedf3dfdca21faefb353b09fc726be9a19ae6af0 100644
++--- a/main/audio/audio_service.h
+++++ b/main/audio/audio_service.h
++@@ -101,6 +101,7 @@ struct AudioTask {
++     uint32_t timestamp = 0;
++     uint32_t playback_id = 0;
++     uint32_t media_position_ms = 0;
+++    uint16_t visemes = 0xFFFF;
++ };
++ 
++ struct DebugStatistics {
+ diff --git a/main/boards/common/esp_video.cc b/main/boards/common/esp_video.cc
+-index 2f31a49..4cf6f63 100644
++index 2f31a49aed993a033ecd20c40a70b8df78ca16c4..9ddb972718a6510a1afdb8eed71ddab8d20d2110 100644
+ --- a/main/boards/common/esp_video.cc
+ +++ b/main/boards/common/esp_video.cc
+ @@ -1,6 +1,7 @@
+@@ -110,39 +493,41 @@ index 2f31a49..4cf6f63 100644
+  #include <errno.h>
+  #include <fcntl.h>
+  #include <sys/ioctl.h>
+-@@ -9,6 +10,7 @@
++@@ -9,6 +10,8 @@
+  #include <unistd.h>
+  #include <cstdio>
+  #include <cstring>
+-+#include <exception>
+++#include <algorithm>
+++#include <cstdlib>
+  
+  #include "esp_imgfx_color_convert.h"
+  #include "esp_video_device.h"
+-@@ -389,6 +391,11 @@ EspVideo::EspVideo(const esp_video_init_config_t& config) {
++@@ -389,6 +392,9 @@ EspVideo::EspVideo(const esp_video_init_config_t& config) {
+  }
+  
+  EspVideo::~EspVideo() {
+ +    std::lock_guard<std::recursive_mutex> lock(capture_mutex_);
+-+    if (encoder_thread_.joinable())
+-+        encoder_thread_.join();
+ +    heap_caps_free(frame_.data);
+ +    frame_.data = nullptr;
+      if (streaming_on_ && video_fd_ >= 0) {
+          int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+          ioctl(video_fd_, VIDIOC_STREAMOFF, &type);
+-@@ -411,7 +418,10 @@ void EspVideo::SetExplainUrl(const std::string& url, const std::string& token) {
++@@ -411,10 +417,10 @@ void EspVideo::SetExplainUrl(const std::string& url, const std::string& token) {
+      explain_token_ = token;
+  }
+  
+ -bool EspVideo::Capture() {
++-    if (encoder_thread_.joinable()) {
++-        encoder_thread_.join();
++-    }
+ +bool EspVideo::Capture() { return CaptureFrame(true, 2); }
+ +
+ +bool EspVideo::CaptureFrame(bool preview, int discard_frames) {
+ +    std::lock_guard<std::recursive_mutex> lock(capture_mutex_);
+-     if (encoder_thread_.joinable()) {
+-         encoder_thread_.join();
+-     }
+-@@ -422,7 +432,7 @@ bool EspVideo::Capture() {
++ 
++     if (!streaming_on_ || video_fd_ < 0) {
++         ESP_LOGE(TAG, "Capture failed: camera did not initialize (streaming_on_=%d, video_fd_=%d)",
++@@ -422,7 +428,7 @@ bool EspVideo::Capture() {
+          return false;
+      }
+  
+@@ -151,7 +536,7 @@ index 2f31a49..4cf6f63 100644
+          struct v4l2_buffer buf = {};
+          buf.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+          buf.memory = V4L2_MEMORY_MMAP;
+-@@ -430,7 +440,7 @@ bool EspVideo::Capture() {
++@@ -430,7 +436,7 @@ bool EspVideo::Capture() {
+              ESP_LOGE(TAG, "VIDIOC_DQBUF failed");
+              return false;
+          }
+@@ -160,7 +545,7 @@ index 2f31a49..4cf6f63 100644
+              // 保存帧副本到PSRAM
+              if (frame_.data) {
+                  heap_caps_free(frame_.data);
+-@@ -773,6 +783,9 @@ bool EspVideo::Capture() {
++@@ -773,6 +779,9 @@ bool EspVideo::Capture() {
+          }
+      }
+  
+@@ -170,9 +555,31 @@ index 2f31a49..4cf6f63 100644
+      // 显示预览图片
+      auto display = Board::GetInstance().GetDisplay();
+      if (display != nullptr) {
+-@@ -943,6 +956,9 @@ bool EspVideo::SetVFlip(bool enabled) {
+-  * @warning 如果摄像头缓冲区为空或网络连接失败，将返回错误信息
+-  */
++@@ -922,87 +931,57 @@ bool EspVideo::SetVFlip(bool enabled) {
++     return true;
++ }
++ 
++-/**
++- * @brief 将摄像头捕获的图像发送到远程服务器进行AI分析和解释
++- *
++- * 该函数将当前摄像头缓冲区中的图像编码为JPEG格式，并通过HTTP POST请求
++- * 以multipart/form-data的形式发送到指定的解释服务器。服务器将根据提供的
++- * 问题对图像进行AI分析并返回结果。
++- *
++- * 实现特点：
++- * - 使用独立线程编码JPEG，与主线程分离
++- * - 采用分块传输编码(chunked transfer encoding)优化内存使用
++- * - 通过队列机制实现编码线程和发送线程的数据同步
++- * - 支持设备ID、客户端ID和认证令牌的HTTP头部配置
++- *
++- * @param question 要向AI提出的关于图像的问题，将作为表单字段发送
++- * @return 成功时返回服务器的 JSON 响应，失败时返回可读错误信息
++- *
++- * @note 调用此函数前必须先调用SetExplainUrl()设置服务器URL
++- * @note 函数会等待之前的编码线程完成后再开始新的处理
++- * @warning 如果摄像头缓冲区为空或网络连接失败，将返回错误信息
++- */
+++// Encode the current frame, upload it as multipart JPEG, and read the service response.
+  std::expected<std::string, std::string> EspVideo::Explain(const std::string& question) {
+ +    std::lock_guard<std::recursive_mutex> lock(capture_mutex_);
+ +    if (!frame_.data || frame_.len == 0)
+@@ -180,10 +587,14 @@ index 2f31a49..4cf6f63 100644
+      if (explain_url_.empty()) {
+          return std::unexpected("Image explain URL or token is not set");
+      }
+-@@ -954,41 +970,70 @@ std::expected<std::string, std::string> EspVideo::Explain(const std::string& que
+-         return std::unexpected("Failed to create JPEG queue");
+-     }
+  
++-    // 创建局部的 JPEG 队列, 40 entries is about to store 512 * 40 = 20480 bytes of JPEG data
++-    QueueHandle_t jpeg_queue = xQueueCreate(40, sizeof(JpegChunk));
++-    if (jpeg_queue == nullptr) {
++-        ESP_LOGE(TAG, "Failed to create JPEG queue");
++-        return std::unexpected("Failed to create JPEG queue");
++-    }
++-
+ -    // We spawn a thread to encode the image to JPEG using optimized encoder (cost about 500ms and
+ -    // 8KB SRAM)
+ -    encoder_thread_ = std::thread([this, jpeg_queue]() {
+@@ -201,6 +612,34 @@ index 2f31a49..4cf6f63 100644
+ -                    if (chunk.data == nullptr) {
+ -                        ESP_LOGE(TAG, "Failed to allocate %zu bytes for JPEG chunk", len);
+ -                        chunk.len = 0;
++-                    } else {
++-                        memcpy(chunk.data, data, len);
++-                    }
++-                } else {
++-                    chunk.len = 0;  // Sentinel or error
++-                }
++-                xQueueSend(jpeg_queue, &chunk, portMAX_DELAY);
++-                return len;
++-            },
++-            jpeg_queue);
++-
++-        if (!ok) {
++-            JpegChunk chunk = {.data = nullptr, .len = 0};
++-            xQueueSend(jpeg_queue, &chunk, portMAX_DELAY);
++-        }
++-    });
++-
++-    auto drain_jpeg_queue = [this, jpeg_queue]() {
++-        JpegChunk chunk;
++-        while (xQueueReceive(jpeg_queue, &chunk, portMAX_DELAY) == pdPASS) {
++-            if (chunk.data != nullptr) {
++-                heap_caps_free(chunk.data);
++-            } else {
++-                break;
++-            }
++-        }
++-        encoder_thread_.join();
++-        vQueueDelete(jpeg_queue);
+ +    auto log_memory = [](const char* stage) {
+ +        constexpr uint32_t internal = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+ +        ESP_LOGI(
+@@ -211,108 +650,47 @@ index 2f31a49..4cf6f63 100644
+ +            static_cast<unsigned>(heap_caps_get_minimum_free_size(internal)),
+ +            static_cast<unsigned>(heap_caps_get_largest_free_block(internal)),
+ +            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)));
+-+    };
+-+    // Declared before the encoder and HTTP locals so every exit reports after
++     };
+++    // Declared before the JPEG and HTTP locals so every exit reports after
+ +    // their cleanup. The minimum is since boot, not a per-request minimum.
+ +    struct MemoryReport {
+ +        decltype(log_memory)& report;
+ +        ~MemoryReport() { report("request_done"); }
+ +    } memory_report{log_memory};
+ +    log_memory("encode_start");
+-+    bool encoded = false;
+-+    try {
+-+        encoder_thread_ = std::thread([this, jpeg_queue, &encoded]() {
+-+            uint16_t w = frame_.width ? frame_.width : 320;
+-+            uint16_t h = frame_.height ? frame_.height : 240;
+-+            v4l2_pix_fmt_t enc_fmt = frame_.format;
+-+            encoded = image_to_jpeg_cb(
+-+                frame_.data, frame_.len, w, h, enc_fmt, 80,
+-+                [](void* arg, size_t index, const void* data, size_t len) -> size_t {
+-+                    auto jpeg_queue = static_cast<QueueHandle_t>(arg);
+-+                    JpegChunk chunk = {.data = nullptr, .len = len};
+-+                    if (index == 0 && data != nullptr && len > 0) {
+-+                        chunk.data = (uint8_t*)heap_caps_aligned_alloc(
+-+                            16, len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+-+                        if (chunk.data == nullptr) {
+-+                            ESP_LOGE(TAG, "Failed to allocate %zu bytes for JPEG chunk", len);
+-+                            chunk.len = 0;
+-+                        } else {
+-+                            memcpy(chunk.data, data, len);
+-+                        }
+-                     } else {
+--                        memcpy(chunk.data, data, len);
+-+                        chunk.len = 0;  // Sentinel or error
+-                     }
+--                } else {
+--                    chunk.len = 0;  // Sentinel or error
+--                }
+-+                    xQueueSend(jpeg_queue, &chunk, portMAX_DELAY);
+-+                    return len;
+-+                },
+-+                jpeg_queue);
+-+
+-+            if (!encoded) {
+-+                JpegChunk chunk = {.data = nullptr, .len = 0};
+-                 xQueueSend(jpeg_queue, &chunk, portMAX_DELAY);
+--                return len;
+--            },
+--            jpeg_queue);
+-+            }
+-+        });
+-+    } catch (const std::exception&) {
+-+        vQueueDelete(jpeg_queue);
+-+        log_memory("encoder_task_failed");
+-+        return std::unexpected("Not enough memory to start the JPEG encoder");
+-+    }
+- 
+--        if (!ok) {
+--            JpegChunk chunk = {.data = nullptr, .len = 0};
+--            xQueueSend(jpeg_queue, &chunk, portMAX_DELAY);
+--        }
+--    });
+-+    // The pinned encoder emits one complete JPEG and an end marker. Its queue
+-+    // cannot fill before join. Reclaim codec scratch space and the task stack
+-+    // before TCP allocates its receive task from internal RAM.
+-+    encoder_thread_.join();
+-+    log_memory("encode_done");
+- 
+--    auto drain_jpeg_queue = [this, jpeg_queue]() {
+-+    auto drain_jpeg_queue = [jpeg_queue]() {
+-         JpegChunk chunk;
+-         while (xQueueReceive(jpeg_queue, &chunk, portMAX_DELAY) == pdPASS) {
+-             if (chunk.data != nullptr) {
+-@@ -997,12 +1042,24 @@ std::expected<std::string, std::string> EspVideo::Explain(const std::string& que
+-                 break;
+-             }
+-         }
+--        encoder_thread_.join();
+-         vQueueDelete(jpeg_queue);
+-     };
+- 
+-+    JpegChunk first_chunk;
+-+    if (!encoded || xQueuePeek(jpeg_queue, &first_chunk, 0) != pdPASS ||
+-+        first_chunk.data == nullptr || first_chunk.len == 0) {
+-+        drain_jpeg_queue();
+-+        return std::unexpected("Failed to encode image to JPEG");
+++    size_t jpeg_size = frame_.len;
+++    const uint8_t* jpeg_data = frame_.data;
+++    std::unique_ptr<uint8_t, decltype(&std::free)> encoded(nullptr, &std::free);
+++    if (frame_.format != V4L2_PIX_FMT_JPEG) {
+++        uint8_t* buffer = nullptr;
+++        if (!image_to_jpeg(frame_.data, frame_.len, frame_.width ? frame_.width : 320,
+++                           frame_.height ? frame_.height : 240, frame_.format, 80, &buffer, &jpeg_size) ||
+++            !buffer || !jpeg_size) {
+++            std::free(buffer);
+++            return std::unexpected("Failed to encode image to JPEG");
+++        }
+++        // The encoder reserves its worst-case output size. Return unused space before opening TCP.
+++        auto* trimmed = static_cast<uint8_t*>(std::realloc(buffer, jpeg_size));
+++        encoded.reset(trimmed ? trimmed : buffer);
+++        jpeg_data = encoded.get();
+ +    }
+ +    log_memory("http_open");
+-+
++ 
+      auto network = Board::GetInstance().GetNetwork();
+      auto http = network->CreateHttp(3);
+ +    if (!http) {
+-+        drain_jpeg_queue();
+ +        return std::unexpected("Could not create the image HTTP client");
+ +    }
+ +    http->SetTimeout(15000);
+      // 构造multipart/form-data请求体
+      std::string boundary = "----ESP32_CAMERA_BOUNDARY";
+  
+-@@ -1016,13 +1073,15 @@ std::expected<std::string, std::string> EspVideo::Explain(const std::string& que
++@@ -1016,13 +995,14 @@ std::expected<std::string, std::string> EspVideo::Explain(const std::string& que
+      http->SetHeader("Transfer-Encoding", "chunked");
+      if (auto opened = http->Open("POST", explain_url_); !opened) {
+          ESP_LOGE(TAG, "Failed to connect to explain URL: %s", opened.error().ToString().c_str());
++-        drain_jpeg_queue();
+ +        log_memory("http_open_failed");
+-         drain_jpeg_queue();
+          return std::unexpected("Failed to connect to explain URL");
+      }
+ +    log_memory("http_connected");
+@@ -325,16 +703,66 @@ index 2f31a49..4cf6f63 100644
+              return true;
+          }
+          return false;
+-@@ -1077,8 +1136,6 @@ std::expected<std::string, std::string> EspVideo::Explain(const std::string& que
++@@ -1036,7 +1016,6 @@ std::expected<std::string, std::string> EspVideo::Explain(const std::string& que
++         question_field += "\r\n";
++         question_field += question + "\r\n";
++         if (write_or_fail(question_field.c_str(), question_field.size())) {
++-            drain_jpeg_queue();
++             http->Close();
++             return std::unexpected("Failed to upload photo");
++         }
++@@ -1049,43 +1028,22 @@ std::expected<std::string, std::string> EspVideo::Explain(const std::string& que
++         file_header += "Content-Type: image/jpeg\r\n";
++         file_header += "\r\n";
++         if (write_or_fail(file_header.c_str(), file_header.size())) {
++-            drain_jpeg_queue();
++             http->Close();
++             return std::unexpected("Failed to upload photo");
+          }
+-         total_sent += chunk.len;
+      }
++ 
++-    // 第三块：JPEG数据
++-    size_t total_sent = 0;
++-    bool saw_terminator = false;
++-    while (true) {
++-        JpegChunk chunk;
++-        if (xQueueReceive(jpeg_queue, &chunk, portMAX_DELAY) != pdPASS) {
++-            ESP_LOGE(TAG, "Failed to receive JPEG chunk");
++-            break;
++-        }
++-        if (chunk.data == nullptr) {
++-            saw_terminator = true;
++-            break;  // The last chunk
++-        }
++-        const bool write_failed = write_or_fail((const char*)chunk.data, chunk.len);
++-        heap_caps_free(chunk.data);
++-        if (write_failed) {
++-            drain_jpeg_queue();
+++    // Http::Write builds one HTTP chunk per call. Bound its temporary buffer.
+++    constexpr size_t upload_chunk_size = 4096;
+++    for (size_t offset = 0; offset < jpeg_size;) {
+++        const size_t size = std::min(upload_chunk_size, jpeg_size - offset);
+++        if (write_or_fail(reinterpret_cast<const char*>(jpeg_data + offset), size)) {
++             http->Close();
++             return std::unexpected("Failed to upload photo");
++         }
++-        total_sent += chunk.len;
++-    }
+ -    // Wait for the encoder thread to finish
+ -    encoder_thread_.join();
+-     // 清理队列
+-     vQueueDelete(jpeg_queue);
++-    // 清理队列
++-    vQueueDelete(jpeg_queue);
++-
++-    if (!saw_terminator || total_sent == 0) {
++-        ESP_LOGE(TAG, "JPEG encoder failed or produced empty output");
++-        return std::unexpected("Failed to encode image to JPEG");
+++        offset += size;
++     }
+++    encoded.reset();
+  
+-@@ -1114,14 +1171,26 @@ std::expected<std::string, std::string> EspVideo::Explain(const std::string& que
++     {
++         // 第四块：multipart尾部
++@@ -1114,14 +1072,26 @@ std::expected<std::string, std::string> EspVideo::Explain(const std::string& que
+          return std::unexpected("Failed to upload photo");
+      }
+  
+@@ -354,7 +782,7 @@ index 2f31a49..4cf6f63 100644
+ +            if (result.empty())
+ +                return std::unexpected("Empty image service response");
+ +            ESP_LOGI(TAG, "Image explanation complete: jpeg_bytes=%u, response_bytes=%u",
+-+                     static_cast<unsigned>(total_sent), static_cast<unsigned>(result.size()));
+++                     static_cast<unsigned>(jpeg_size), static_cast<unsigned>(result.size()));
+ +            return result;
+ +        }
+ +        result.append(buffer, *count);
+@@ -371,27 +799,37 @@ index 2f31a49..4cf6f63 100644
+ +    return std::unexpected("Image service response timed out");
+  }
+ diff --git a/main/boards/common/esp_video.h b/main/boards/common/esp_video.h
+-index f36d26a..0f3f383 100644
++index f36d26a85e8dd69514e06ba7314c63a2f7a2a7bd..70a51799ec3e56779e58b0d1d3ab59ffa7781478 100644
+ --- a/main/boards/common/esp_video.h
+ +++ b/main/boards/common/esp_video.h
+-@@ -3,6 +3,7 @@
++@@ -3,23 +3,18 @@
+  
+  #include <lvgl.h>
+  #include <memory>
++-#include <thread>
+ +#include <mutex>
+- #include <thread>
+  #include <vector>
+  
+-@@ -19,7 +20,7 @@ struct JpegChunk {
+- };
++ #include <freertos/FreeRTOS.h>
++-#include <freertos/queue.h>
+++#include <freertos/task.h>
++ 
++ #include "camera.h"
++ #include "esp_video_init.h"
++ #include "jpg/image_to_jpeg.h"
+  
++-struct JpegChunk {
++-    uint8_t* data;
++-    size_t len;
++-};
++-
+  class EspVideo : public Camera {
+ -private:
+ +protected:
+      struct FrameBuffer {
+          uint8_t* data = nullptr;
+          size_t len = 0;
+-@@ -27,6 +28,10 @@ private:
++@@ -27,6 +22,10 @@ private:
+          uint16_t height = 0;
+          v4l2_pix_fmt_t format = 0;
+      } frame_;
+@@ -402,8 +840,16 @@ index f36d26a..0f3f383 100644
+      v4l2_pix_fmt_t sensor_format_ = 0;
+  #ifdef CONFIG_XIAOZHI_ENABLE_ROTATE_CAMERA_IMAGE
+      uint16_t sensor_width_ = 0;
++@@ -41,7 +40,6 @@ private:
++     std::vector<MmapBuffer> mmap_buffers_;
++     std::string explain_url_;
++     std::string explain_token_;
++-    std::thread encoder_thread_;
++ 
++ public:
++     EspVideo(const esp_video_init_config_t& config);
+ diff --git a/main/boards/common/i2c_device.cc b/main/boards/common/i2c_device.cc
+-index 9d1ff25..a94807f 100644
++index 9d1ff2575f12c77082081413b6a844ba3d9ce7e0..a94807fe8aa657e3a1390cfa7ffc5fc288f658ba 100644
+ --- a/main/boards/common/i2c_device.cc
+ +++ b/main/boards/common/i2c_device.cc
+ @@ -52,3 +52,7 @@ esp_err_t I2cDevice::ResetBus(const char* reason) {
+@@ -415,7 +861,7 @@ index 9d1ff25..a94807f 100644
+ +    return i2c_master_transmit_receive(i2c_device_, &reg, 1, buffer, length, 100);
+ +}
+ diff --git a/main/boards/common/i2c_device.h b/main/boards/common/i2c_device.h
+-index f20185a..2c339f8 100644
++index f20185ae1980be3f4bbf50927e7e04d9c6a8eac7..2c339f8569b6fc5b433a0f28c84323ef7c4b4aaa 100644
+ --- a/main/boards/common/i2c_device.h
+ +++ b/main/boards/common/i2c_device.h
+ @@ -15,6 +15,7 @@ protected:
+@@ -426,8 +872,23 @@ index f20185a..2c339f8 100644
+      void ReadRegs(uint8_t reg, uint8_t* buffer, size_t length);
+      esp_err_t ResetBus(const char* reason);
+  };
++diff --git a/main/boards/common/power_save_timer.cc b/main/boards/common/power_save_timer.cc
++index 522e64c57759f23a630d556850140bc36a6470a3..c4b62a6b7e5f1d6220ed9e2bab66bc12060acdd0 100644
++--- a/main/boards/common/power_save_timer.cc
+++++ b/main/boards/common/power_save_timer.cc
++@@ -61,6 +61,10 @@ void PowerSaveTimer::OnShutdownRequest(std::function<void()> callback) {
++ 
++ void PowerSaveTimer::PowerSaveCheck() {
++     auto& app = Application::GetInstance();
+++    if (!in_sleep_mode_ && app.IsPlayingIdleBatteryReminder()) {
+++        ++ticks_;  // Keep idle time, but let the sentence finish before sleeping or shutting down.
+++        return;
+++    }
++     if (!in_sleep_mode_ && !app.CanEnterSleepMode()) {
++         ticks_ = 0;
++         return;
+ diff --git a/main/boards/common/wifi_board.h b/main/boards/common/wifi_board.h
+-index 7ee973c..8de99db 100644
++index 7ee973c4b812db093a5b51823bd6545bd987f78b..8de99dbe163e60dd72fe6b942ded3906e4331698 100644
+ --- a/main/boards/common/wifi_board.h
+ +++ b/main/boards/common/wifi_board.h
+ @@ -29,7 +29,7 @@ protected:
+@@ -440,7 +901,7 @@ index 7ee973c..8de99db 100644
+      /**
+       * WiFi connection timeout callback
+ diff --git a/main/boards/m5stack/core-s3/cores3_audio_codec.cc b/main/boards/m5stack/core-s3/cores3_audio_codec.cc
+-index 84c4af6..97339c3 100644
++index 84c4af6118df4b257609043279baaff9dd3138f7..97339c300eccb32f57ad079ab17e9806f9d85fb6 100644
+ --- a/main/boards/m5stack/core-s3/cores3_audio_codec.cc
+ +++ b/main/boards/m5stack/core-s3/cores3_audio_codec.cc
+ @@ -1,20 +1,24 @@
+@@ -523,7 +984,7 @@ index 84c4af6..97339c3 100644
+ +    return written;
+  }
+ diff --git a/main/boards/m5stack/core-s3/cores3_audio_codec.h b/main/boards/m5stack/core-s3/cores3_audio_codec.h
+-index 4b034b4..1028e73 100644
++index 4b034b485c675c16db12b463ab1b05b90a9818a1..1028e73e1dbbf2fa6529b8088992137c3a867ce1 100644
+ --- a/main/boards/m5stack/core-s3/cores3_audio_codec.h
+ +++ b/main/boards/m5stack/core-s3/cores3_audio_codec.h
+ @@ -25,8 +25,9 @@ private:
+@@ -538,8 +999,128 @@ index 4b034b4..1028e73 100644
+      virtual ~CoreS3AudioCodec();
+  
+      virtual void SetOutputVolume(int volume) override;
++diff --git a/main/device_state_machine.cc b/main/device_state_machine.cc
++index d81ed199db5209809720fad01127e84a472ab71b..fa34389d7613dc2d366d28b20a09d645b60e161b 100644
++--- a/main/device_state_machine.cc
+++++ b/main/device_state_machine.cc
++@@ -85,8 +85,8 @@ bool DeviceStateMachine::IsValidTransition(DeviceState from, DeviceState to) con
++                    to == kDeviceStateListening;
++ 
++         case kDeviceStateListening:
++-            // Can go to speaking or idle
++-            return to == kDeviceStateSpeaking ||
+++            // A prepared battery notification can take a quiet gap.
+++            return to == kDeviceStateSpeaking || to == kDeviceStateNotifying ||
++                    to == kDeviceStateIdle;
++ 
++         case kDeviceStateSpeaking:
++@@ -95,7 +95,7 @@ bool DeviceStateMachine::IsValidTransition(DeviceState from, DeviceState to) con
++                    to == kDeviceStateIdle;
++ 
++         case kDeviceStateNotifying:
++-            return to == kDeviceStateIdle;
+++            return to == kDeviceStateIdle || to == kDeviceStateListening;
++ 
++         case kDeviceStateFatalError:
++             // Cannot transition out of fatal error
++diff --git a/main/notify/notify_player.cc b/main/notify/notify_player.cc
++index 312bc96e899d43e46c3ac147cdcf6401a617d4e2..1803d5f83dd01115026a9d1e6a465b1de0473ad0 100644
++--- a/main/notify/notify_player.cc
+++++ b/main/notify/notify_player.cc
++@@ -9,6 +9,7 @@
++ 
++ #include "board.h"
++ #include "http.h"
+++#include "system_info.h"
++ #include "ogg_demuxer.h"
++ 
++ namespace {
++@@ -29,7 +30,7 @@ NotifyPlayer::~NotifyPlayer() { Stop(); }
++ 
++ bool NotifyPlayer::Start(std::string audio_url, std::vector<NotifySubtitle> subtitles,
++                          uint32_t playback_id, SubtitleCallback subtitle_callback,
++-                         FinishedCallback finished_callback) {
+++                         FinishedCallback finished_callback, ReadyCallback ready, std::string bearer) {
++     if (playback_id == 0 || !IsSupportedUrl(audio_url)) {
++         return false;
++     }
++@@ -45,6 +46,8 @@ bool NotifyPlayer::Start(std::string audio_url, std::vector<NotifySubtitle> subt
++             return false;
++         }
++         audio_url_ = std::move(audio_url);
+++        ready_ = std::move(ready);
+++        bearer_ = std::move(bearer);
++         subtitles_ = std::move(subtitles);
++         displayed_text_.clear();
++         subtitle_callback_ = std::move(subtitle_callback);
++@@ -172,24 +175,32 @@ void NotifyPlayer::WorkerEntry(void* arg) {
++ }
++ 
++ void NotifyPlayer::WorkerTask() {
++-    std::string audio_url;
+++    std::string audio_url, bearer;
+++    ReadyCallback ready;
++     uint32_t playback_id = 0;
++     {
++         std::lock_guard<std::mutex> lock(mutex_);
++         audio_url = audio_url_;
+++        bearer = std::move(bearer_);
+++        ready = std::move(ready_);
++         playback_id = playback_id_;
++     }
++ 
++     bool success = false;
++     auto http = Board::GetInstance().GetNetwork()->CreateHttp(0);
++     if (http) {
++-        http->SetTimeout(kHttpTimeoutMs);
+++        http->SetTimeout(ready ? 50000 : kHttpTimeoutMs);
+++        if (ready) {
+++            http->SetHeader("Authorization", bearer);
+++            http->SetHeader("Device-Id", SystemInfo::GetMacAddress());
+++        }
++         http->SetHeader("Accept", "audio/ogg, application/ogg");
++         http->SetHeader("Accept-Encoding", "identity");
++         auto opened = http->Open("GET", audio_url);
++         if (opened) {
++             auto status = http->GetStatusCode();
++-            if (status && *status >= 200 && *status < 300 && !IsCancelled(playback_id)) {
+++            const bool granted = status && !IsCancelled(playback_id) && (!ready || ready(playback_id, *status));
+++            if (granted && *status >= 200 && *status < 300 && !IsCancelled(playback_id)) {
++                 auto demuxer = std::make_unique<OggDemuxer>();
++                 uint32_t media_position_ms = 0;
++                 bool packet_error = false;
++diff --git a/main/notify/notify_player.h b/main/notify/notify_player.h
++index eaf27968e868f4b44a8cfa544a85d494a5915f12..bed54872a0497f5dc3559593baf9d1037d5f3a21 100644
++--- a/main/notify/notify_player.h
+++++ b/main/notify/notify_player.h
++@@ -22,11 +22,15 @@ public:
++     using SubtitleCallback = std::function<void(uint32_t playback_id, const std::string& text)>;
++     using FinishedCallback = std::function<void(uint32_t playback_id, bool success)>;
++ 
+++    // A generated reminder waits for the main task to grant the speaker after the HTTP reply arrives.
+++    using ReadyCallback = std::function<bool(uint32_t playback_id, int http_status)>;
+++
++     explicit NotifyPlayer(AudioService& audio_service);
++     ~NotifyPlayer();
++ 
++     bool Start(std::string audio_url, std::vector<NotifySubtitle> subtitles, uint32_t playback_id,
++-               SubtitleCallback subtitle_callback, FinishedCallback finished_callback);
+++               SubtitleCallback subtitle_callback, FinishedCallback finished_callback, ReadyCallback ready = {},
+++               std::string bearer = {});
++     void Stop();
++     void OnPlaybackProgress(uint32_t playback_id, uint32_t media_position_ms);
++     void OnPlaybackDrained();
++@@ -41,6 +45,8 @@ private:
++     std::string displayed_text_;
++     SubtitleCallback subtitle_callback_;
++     FinishedCallback finished_callback_;
+++    ReadyCallback ready_;
+++    std::string bearer_;
++     TaskHandle_t task_handle_ = nullptr;
++     uint32_t playback_id_ = 0;
++     uint32_t last_playback_position_ms_ = 0;
+ diff --git a/main/ota.cc b/main/ota.cc
+-index 124d333..5d0c002 100644
++index 124d33376b4974ca0b27736fa2dc53d7d23c1536..5d0c002f99b6414433792bf4049a6d5f259ef88e 100644
+ --- a/main/ota.cc
+ +++ b/main/ota.cc
+ @@ -132,19 +132,12 @@ NetworkResult<> Ota::CheckVersion() {
+@@ -566,7 +1147,7 @@ index 124d333..5d0c002 100644
+          if (cJSON_IsString(challenge)) {
+              activation_challenge_ = challenge->valuestring;
+ diff --git a/main/ota.h b/main/ota.h
+-index eda3fd7..ce17ee5 100644
++index eda3fd797ec02ab43f58c3c5889f9daa5d3f3e05..ce17ee5b288b43912ed3f135e2092f7c4d10ba21 100644
+ --- a/main/ota.h
+ +++ b/main/ota.h
+ @@ -21,7 +21,7 @@ public:
+@@ -598,3 +1179,193 @@ index eda3fd7..ce17ee5 100644
+      bool has_serial_number_ = false;
+      bool has_activation_challenge_ = false;
+      std::string current_version_;
++diff --git a/main/protocols/protocol.h b/main/protocols/protocol.h
++index cfa0dd2fa01bf878efade1d328224c0bd019e5b0..a64523eb06083e336de422eb9f5975156314c5b4 100644
++--- a/main/protocols/protocol.h
+++++ b/main/protocols/protocol.h
++@@ -7,6 +7,10 @@
++ #include <string>
++ #include <vector>
++ 
+++// Saga: seconds to wait before each retry of an unreachable bridge, at boot and when a voice
+++// session opens. After the last retry fails the robot stops trying and shows the error.
+++inline constexpr int kBridgeRetryDelaysSec[] = {5, 10, 30};
+++
++ struct AudioStreamPacket {
++     int sample_rate = 0;
++     int frame_duration = 0;
++@@ -14,6 +18,7 @@ struct AudioStreamPacket {
++     uint32_t playback_id = 0;
++     uint32_t media_position_ms = 0;
++     std::vector<uint8_t> payload;
+++    uint16_t visemes = 0xFFFF;  // Saga lip-sync: the frame's three mouth poses, if the server sent them
++ };
++ 
++ struct BinaryProtocol2 {
++diff --git a/main/protocols/websocket_protocol.cc b/main/protocols/websocket_protocol.cc
++index e0e3df9d1fbe1e0c770cc0ed1c14fee895c5e729..37b1d2098878544aa11fd7965a786edac84fb545 100644
++--- a/main/protocols/websocket_protocol.cc
+++++ b/main/protocols/websocket_protocol.cc
++@@ -1,6 +1,7 @@
++ #include "websocket_protocol.h"
++ #include "application.h"
++ #include "board.h"
+++#include "display.h"
++ #include "settings.h"
++ #include "system_info.h"
++ 
++@@ -9,9 +10,12 @@
++ #include <cJSON.h>
++ #include <cstring>
++ #include "assets/lang_config.h"
+++#include <stackchan/lipsync/viseme.h>
++ 
++ #define TAG "WS"
++ 
+++using stackchan::lipsync::Visemes;
+++
++ WebsocketProtocol::WebsocketProtocol() { event_group_handle_ = xEventGroupCreate(); }
++ 
++ WebsocketProtocol::~WebsocketProtocol() { vEventGroupDelete(event_group_handle_); }
++@@ -73,6 +77,7 @@ bool WebsocketProtocol::IsAudioChannelOpened() const {
++ 
++ void WebsocketProtocol::CloseAudioChannel(bool send_goodbye) {
++     (void)send_goodbye;  // Websocket doesn't need to send goodbye message
+++    Visemes().SetEnabled(false);
++     websocket_.reset();
++ }
++ 
++@@ -86,6 +91,7 @@ bool WebsocketProtocol::OpenAudioChannel() {
++     }
++ 
++     error_occurred_ = false;
+++    Visemes().SetEnabled(false);  // until this server's hello offers lip-sync again
++ 
++     auto network = Board::GetInstance().GetNetwork();
++     websocket_ = network->CreateWebSocket(1);
++@@ -108,34 +114,37 @@ bool WebsocketProtocol::OpenAudioChannel() {
++     websocket_->OnData([this](const char* data, size_t len, bool binary) {
++         if (binary) {
++             if (on_incoming_audio_ != nullptr) {
++-                if (version_ == 2) {
++-                    BinaryProtocol2* bp2 = (BinaryProtocol2*)data;
++-                    bp2->version = ntohs(bp2->version);
++-                    bp2->type = ntohs(bp2->type);
++-                    bp2->timestamp = ntohl(bp2->timestamp);
++-                    bp2->payload_size = ntohl(bp2->payload_size);
++-                    auto payload = (uint8_t*)bp2->payload;
++-                    on_incoming_audio_(std::make_unique<AudioStreamPacket>(AudioStreamPacket{
+++                // With Saga lip-sync the frame's mouth poses lead the Opus data. A packet whose length
+++                // or poses are wrong is dropped whole.
+++                auto deliver = [this](const uint8_t* payload, size_t size, uint32_t timestamp) {
+++                    uint16_t visemes = stackchan::lipsync::kNoVisemes;
+++                    if (Visemes().enabled()) {
+++                        if (!stackchan::lipsync::ParseVisemes(payload, size, visemes)) {
+++                            return;
+++                        }
+++                        payload += 2;
+++                        size -= 2;
+++                    }
+++                    auto packet = std::make_unique<AudioStreamPacket>(AudioStreamPacket{
++                         .sample_rate = server_sample_rate_,
++                         .frame_duration = server_frame_duration_,
++-                        .timestamp = bp2->timestamp,
++-                        .payload = std::vector<uint8_t>(payload, payload + bp2->payload_size)}));
+++                        .timestamp = timestamp,
+++                        .payload = std::vector<uint8_t>(payload, payload + size)});
+++                    packet->visemes = visemes;
+++                    on_incoming_audio_(std::move(packet));
+++                };
+++                if (version_ == 2) {
+++                    BinaryProtocol2* bp2 = (BinaryProtocol2*)data;
+++                    if (len >= sizeof(*bp2) && ntohl(bp2->payload_size) <= len - sizeof(*bp2)) {
+++                        deliver(bp2->payload, ntohl(bp2->payload_size), ntohl(bp2->timestamp));
+++                    }
++                 } else if (version_ == 3) {
++                     BinaryProtocol3* bp3 = (BinaryProtocol3*)data;
++-                    bp3->type = bp3->type;
++-                    bp3->payload_size = ntohs(bp3->payload_size);
++-                    auto payload = (uint8_t*)bp3->payload;
++-                    on_incoming_audio_(std::make_unique<AudioStreamPacket>(AudioStreamPacket{
++-                        .sample_rate = server_sample_rate_,
++-                        .frame_duration = server_frame_duration_,
++-                        .timestamp = 0,
++-                        .payload = std::vector<uint8_t>(payload, payload + bp3->payload_size)}));
+++                    if (len >= sizeof(*bp3) && ntohs(bp3->payload_size) <= len - sizeof(*bp3)) {
+++                        deliver(bp3->payload, ntohs(bp3->payload_size), 0);
+++                    }
++                 } else {
++-                    on_incoming_audio_(std::make_unique<AudioStreamPacket>(AudioStreamPacket{
++-                        .sample_rate = server_sample_rate_,
++-                        .frame_duration = server_frame_duration_,
++-                        .timestamp = 0,
++-                        .payload = std::vector<uint8_t>((uint8_t*)data, (uint8_t*)data + len)}));
+++                    deliver((const uint8_t*)data, len, 0);
++                 }
++             }
++         } else {
++@@ -160,17 +169,39 @@ bool WebsocketProtocol::OpenAudioChannel() {
++ 
++     websocket_->OnDisconnected([this]() {
++         ESP_LOGI(TAG, "Websocket disconnected");
+++        Visemes().SetEnabled(false);
++         if (on_audio_channel_closed_ != nullptr) {
++             on_audio_channel_closed_();
++         }
++     });
++ 
++     ESP_LOGI(TAG, "Connecting to websocket server: %s with version: %d", url.c_str(), version_);
++-    if (auto connected = websocket_->Connect(url.c_str()); !connected) {
++-        ESP_LOGE(TAG, "Failed to connect to websocket server: %s",
++-                 connected.error().ToString().c_str());
++-        SetError(Lang::Strings::SERVER_NOT_CONNECTED, url);
++-        return false;
+++    // The bridge can be out of reach for a while: its host waking, Wi-Fi leaving power save, a
+++    // restart. This blocks the main loop, so taps wait until it returns: up to about 85 s when
+++    // the bridge stays unreachable (four 10 s connect timeouts plus the waits).
+++    const int kRetries = std::size(kBridgeRetryDelaysSec);
+++    auto display = Board::GetInstance().GetDisplay();
+++    int retry = 0;
+++    for (;; ++retry) {
+++        auto connected = websocket_->Connect(url.c_str());
+++        if (connected) {
+++            break;
+++        }
+++        ESP_LOGE(TAG, "Failed to connect to websocket server (retries used: %d/%d): %s", retry,
+++                 kRetries, connected.error().ToString().c_str());
+++        if (retry == kRetries) {
+++            SetError(Lang::Strings::SERVER_NOT_CONNECTED, url);
+++            return false;
+++        }
+++        const int delay_sec = kBridgeRetryDelaysSec[retry];
+++        char notice[96];
+++        snprintf(notice, sizeof(notice), Lang::Strings::BRIDGE_RETRY, retry + 1, kRetries,
+++                 delay_sec);
+++        display->SetChatMessage("system", notice);
+++        vTaskDelay(pdMS_TO_TICKS(delay_sec * 1000));
+++    }
+++    if (retry > 0) {
+++        display->SetChatMessage("system", "");  // the listening state does not clear the notice
++     }
++ 
++     // Send hello message to describe the client
++@@ -206,6 +237,7 @@ std::string WebsocketProtocol::GetHelloMessage() {
++     cJSON_AddBoolToObject(features, "aec", true);
++ #endif
++     cJSON_AddBoolToObject(features, "mcp", true);
+++    cJSON_AddBoolToObject(features, "saga_viseme_v1", true);
++     cJSON_AddItemToObject(root, "features", features);
++     AddTextFontCapabilities(root);
++     cJSON_AddStringToObject(root, "transport", "websocket");
++@@ -239,6 +271,11 @@ void WebsocketProtocol::ParseServerHello(const cJSON* root) {
++         ESP_LOGI(TAG, "Session ID: %s", session_id_.c_str());
++     }
++ 
+++    // Only a server that echoes the feature sends mouth poses ahead of each frame's Opus data.
+++    auto visemes = cJSON_GetObjectItem(cJSON_GetObjectItem(root, "features"), "saga_viseme_v1");
+++    Visemes().SetEnabled(cJSON_IsTrue(visemes));
+++    ESP_LOGI(TAG, "Lip-sync: %s", cJSON_IsTrue(visemes) ? "on" : "off");
+++
++     auto audio_params = cJSON_GetObjectItem(root, "audio_params");
++     if (cJSON_IsObject(audio_params)) {
++         auto sample_rate = cJSON_GetObjectItem(audio_params, "sample_rate");
+diff --git a/firmware/sdkconfig.defaults b/firmware/sdkconfig.defaults
+index e0b4d516893a8067459327540d37c5c4ef94f592..99393fa92690b6a77b310e8351acb02e0483c758 100644
+--- a/firmware/sdkconfig.defaults
++++ b/firmware/sdkconfig.defaults
+@@ -30,6 +30,7 @@ CONFIG_SPIRAM=y
+ CONFIG_SPIRAM_SPEED_80M=y
+ CONFIG_SPIRAM_MEMTEST=n
+ CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=512
++CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
+ CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=65536
+ CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+ CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
+diff --git a/firmware/tests/CMakeLists.txt b/firmware/tests/CMakeLists.txt
+index df2ecb5341eeec8ee573c290365eb3d49187f3ef..94a39ebd747038cd7b6045a27dd1349042afc5b1 100644
+--- a/firmware/tests/CMakeLists.txt
++++ b/firmware/tests/CMakeLists.txt
+@@ -16,3 +16,27 @@ target_include_directories(motion_math_test PRIVATE
+ target_compile_features(motion_math_test PRIVATE cxx_std_17)
+ 
+ add_test(NAME motion_math_test COMMAND $<TARGET_FILE:motion_math_test>)
++
++add_executable(lipsync_test lipsync_test.cpp ../main/stackchan/lipsync/face.cpp)
++target_include_directories(lipsync_test PRIVATE ../main)
++target_compile_features(lipsync_test PRIVATE cxx_std_17)
++add_test(NAME lipsync_test COMMAND lipsync_test)
++
++add_executable(battery_warnings_test battery_warnings_test.cpp)
++target_include_directories(battery_warnings_test PRIVATE ../main)
++target_compile_features(battery_warnings_test PRIVATE cxx_std_17)
++add_test(NAME battery_warnings_test COMMAND battery_warnings_test)
++
++# The servo tests use the same animation library as the device (installed by fetch_repos.py).
++if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../components/smooth_ui_toolkit/CMakeLists.txt")
++    set(SMOOTH_UI_TOOLKIT_BUILD_EXAMPLE OFF)
++    set(SMOOTH_UI_TOOLKIT_BUILD_TEST OFF)
++    add_subdirectory(../components/smooth_ui_toolkit smooth_ui_toolkit)
++    find_package(Threads REQUIRED)
++    add_executable(head_gesture_test head_gesture_test.cpp ../main/stackchan/motion/servo.cpp
++                   ../main/stackchan/motion/motion.cpp ../main/stackchan/motion/motion_math.cpp)
++    target_compile_features(head_gesture_test PRIVATE cxx_std_17)
++    target_include_directories(head_gesture_test PRIVATE stubs ../main)
++    target_link_libraries(head_gesture_test PRIVATE smooth_ui_toolkit Threads::Threads)
++    add_test(NAME head_gesture_test COMMAND head_gesture_test)
++endif()
+diff --git a/firmware/tests/battery_warnings_test.cpp b/firmware/tests/battery_warnings_test.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..300525cc511c59088a3aafc390e504b3667592ca
+--- /dev/null
++++ b/firmware/tests/battery_warnings_test.cpp
+@@ -0,0 +1,61 @@
++#include <cstdlib>
++#include <iostream>
++#include "hal/board/battery_warnings.h"
++
++using hal_bridge::BatteryWarnings;
++using hal_bridge::ReminderPower;
++using Attempt = BatteryWarnings::Attempt;
++
++int main()
++{
++    BatteryWarnings warnings;
++    int64_t now = 0;
++    auto check = [&](ReminderPower power, Attempt expected) {
++        if (power.external_power) warnings = {};
++        if (warnings.NextAttempt(power.WarningStage(), now) != expected) {
++            std::cerr << "Unexpected battery warning at " << power.level << "%, time " << now << '\n';
++            std::exit(1);
++        }
++    };
++    auto battery = [&](int level, Attempt expected) { check({level, false, false}, expected); };
++
++    battery(5, Attempt::First);             // fetch aborted before playback
++    battery(11, Attempt::None);             // respect the retry delay on a rebound
++    now += 60'000'000;
++    battery(11, Attempt::Retry);            // the 20% band is still unspoken
++    warnings.spoken_stage = warnings.stage;
++    battery(5, Attempt::First);             // try the more urgent band again
++    now += 60'000'000;
++    battery(6, Attempt::Retry);             // the 10% band is also still unspoken
++    battery(11, Attempt::None);             // already heard at 11%
++
++    check({21, true, false}, Attempt::None);
++    battery(21, Attempt::None);
++    battery(20, Attempt::First);
++    warnings.spoken_stage = warnings.stage;
++    now += 600'000'000;
++    battery(20, Attempt::None);
++    battery(21, Attempt::None);
++    battery(19, Attempt::None);
++    battery(11, Attempt::None);
++    battery(10, Attempt::First);
++    warnings.spoken_stage = warnings.stage;
++    battery(6, Attempt::None);
++    battery(5, Attempt::First);
++    warnings.spoken_stage = warnings.stage;
++    battery(0, Attempt::None);
++    battery(9, Attempt::None);
++    battery(-1, Attempt::None);
++    check({5, false, true}, Attempt::None);
++    battery(5, Attempt::None);
++
++    check({8, true, true}, Attempt::None);  // plugged in while asleep
++    battery(8, Attempt::First);             // skip the 20% warning
++    battery(8, Attempt::None);
++    now += 60'000'000;
++    battery(7, Attempt::Retry);             // voice was unavailable
++    battery(4, Attempt::First);             // a lower threshold bypasses the retry delay
++    warnings.spoken_stage = warnings.stage;
++    now += 600'000'000;
++    battery(4, Attempt::None);
++}
+diff --git a/firmware/tests/head_gesture_test.cpp b/firmware/tests/head_gesture_test.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..484fc6ebd5ae219a549d77e1940f0ae285316f18
+--- /dev/null
++++ b/firmware/tests/head_gesture_test.cpp
+@@ -0,0 +1,309 @@
++#include <cstdlib>
++#include <iostream>
++#include <thread>
++#include <vector>
++#include <hal/hal.h>
++#include <stackchan/motion/motion.h>
++
++static void check(bool condition, const char* message)
++{
++    if (!condition) {
++        std::cerr << message << '\n';
++        std::exit(1);
++    }
++}
++
++class TestServo : public stackchan::motion::Servo {
++public:
++    int measured;
++    bool feedback = true;
++    bool stuck = false;
++    bool stall = false;
++    std::optional<int> stall_above;
++    int bad_reads = 0;
++    int reads = 0;
++    bool torque = false;
++    bool hardware_moving = false;
++    unsigned feedback_delay_ms = 0;
++    unsigned ack_delay_ms = 0;
++    std::vector<int> commands;
++    TestServo(int initial, int low, int high) : measured(initial) {
++        set_angle_limit({low, high});
++        setExternallyClocked();
++    }
++    bool readMeasuredAngle(int& angle) override {
++        ++reads;
++        if (bad_reads > 0) {
++            --bad_reads;
++            return false;
++        }
++        if (!feedback) return false;
++        angle = measured;
++        return true;
++    }
++    void setTorqueEnabled(bool enabled) override { torque = enabled; }
++    int torque_reads = 0;
++    bool getTorqueEnabled() override { ++torque_reads; return torque; }
++    int moving_reads = 0;
++    bool is_moving_impl() override {
++        ++moving_reads;
++        return hardware_moving;
++    }
++    void set_angle_impl(int angle) override {
++        GetHAL().now += feedback_delay_ms;
++        record_write_tick();
++        commands.push_back(angle);
++        GetHAL().now += ack_delay_ms;
++        if (stall || (stall_above && angle > *stall_above)) stop_motion_at_angle(measured);
++        else if (!stuck) measured = angle;
++    }
++    void tick(unsigned ms = 20) {
++        GetHAL().now += ms;
++        update();
++    }
++};
++
++static void sweep(bool nod, int start, std::vector<int> endpoints)
++{
++    TestServo servo(start, nod ? 30 : -1280, nod ? 870 : 1280);
++    check(servo.startGesture(1, nod) == "running", "start");
++    int from = start;
++    for (int to : endpoints) {
++        int previous = from;
++        for (int i = 1; i <= 20; ++i) {
++            auto count = servo.commands.size();
++            servo.tick(i % 2 ? 21 : 19);
++            check(servo.commands.size() == count + 1, "one setpoint on every scheduled tick");
++            const int angle = servo.commands.back();
++            check(to > from ? previous <= angle && angle <= to : previous >= angle && angle >= to, "monotonic stroke");
++            if (i == 1 || i == 20) check(std::abs(angle - previous) <= 1, "slow at reversal");
++            if (i == 10) check(std::abs(2 * angle - from - to) <= 1, "halfway through stroke");
++            previous = angle;
++        }
++        check(previous == to, "exact endpoint");
++        from = to;
++    }
++    servo.tick();
++    check(servo.gestureStatus(1, false) == "done", "confirmed return");
++    check(servo.startGesture(1, nod) == "done", "retry does not replay");
++}
++
++static void endpoint_feedback()
++{
++    GetHAL().now = UINT32_MAX - 415;  // The first retry crosses clock wrap.
++    TestServo servo(50, 30, 870);
++    servo.bad_reads = 1;
++    check(servo.startGesture(1, true) == "running" && servo.reads == 2, "recover transient start read");
++    check(servo.isMoving(), "active gesture gates automatic motion even while driver reports rest");
++    for (int i = 0; i < 20; ++i) servo.tick();
++    const auto writes = servo.commands.size();
++    servo.bad_reads = 1;
++    servo.tick(10);  // The last 20 ms WritePos can still be in flight.
++    int reads = servo.reads;
++    check(servo.gestureRunning() && servo.commands.size() == writes, "hold endpoint on bad early sample");
++    servo.tick(10);
++    check(servo.reads == reads && servo.commands.size() == writes, "give the retry a full servo interval");
++    servo.tick(10);
++    check(servo.reads == reads + 1 && servo.commands.size() == writes + 1 && servo.gestureRunning(),
++          "resume from valid feedback without reissuing the endpoint");
++
++    // Next downward stroke reaches 5 degrees. First reading is 3 degrees late, then it settles.
++    for (int i = 1; i < 20; ++i) servo.tick();
++    servo.measured = 80;
++    servo.tick(10);
++    check(servo.gestureRunning(), "early lag is provisional");
++    servo.measured = 50;
++    servo.tick();
++    for (int i = 1; i < 20; ++i) servo.tick();
++    servo.feedback = false;
++    servo.tick();
++    check(servo.gestureRunning(), "retry budget resets at each endpoint");
++    servo.tick();
++    check(servo.gestureStatus(1, false) == "no_feedback", "bounded failure on persistent UART loss");
++}
++
++static void loaded_strokes()
++{
++    TestServo servo(50, 30, 870);
++    servo.startGesture(1, true);
++    for (int i = 0; i < 20; ++i) servo.tick();
++    servo.stuck = true;
++    servo.measured = 90;  // Moved 4 degrees from 5 towards 13, then stopped exactly between endpoints.
++    servo.tick();
++    servo.tick();
++    check(servo.gestureRunning() && servo.commands.back() == 90,
++          "accept measured travel on a loaded intermediate stroke");
++    for (int i = 1; i < 20; ++i) servo.tick();
++    servo.tick();
++    servo.tick();
++    check(servo.gestureStatus(1, false) == "missed_target", "stationary midpoint cannot pass opposite stroke");
++
++    TestServo pitch(50, 30, 870);
++    pitch.startGesture(1, true);
++    for (int i = 0; i < 20; ++i) pitch.tick();
++    pitch.measured = 90;
++    pitch.stall_above = 90;  // Re-issuing a target past the physical stop triggers pitch stall protection.
++    pitch.tick();
++    pitch.tick();
++    check(pitch.gestureRunning() && pitch.commands.back() == 90,
++          "reverse from the measured angle without triggering a pitch stall");
++    for (int i = 1; i < 20; ++i) pitch.tick();
++    check(pitch.gestureRunning() && pitch.measured == 50, "complete the return stroke after a short dip");
++    pitch.tick();
++    check(pitch.gestureRunning(), "advance past the return endpoint");
++
++    TestServo home(50, 30, 870);
++    home.startGesture(2, true);
++    for (int i = 0; i < 80; ++i) home.tick();
++    home.measured = 80;
++    home.tick();
++    home.tick();
++    check(home.gestureStatus(2, false) == "missed_target", "final return keeps its 2 degree accuracy");
++
++    TestServo yaw(0, -1280, 1280);
++    yaw.startGesture(1, false);
++    for (int i = 0; i < 40; ++i) yaw.tick();  // The 16 degree sweep from -8 to +8.
++    yaw.measured = 39;
++    yaw.tick();
++    yaw.tick();
++    check(yaw.gestureStatus(1, false) == "missed_target", "reject over 4 degrees of error despite progress");
++
++    TestServo blocked(0, -1280, 1280);
++    blocked.startGesture(1, false);
++    blocked.stuck = true;
++    for (int i = 0; i < 21; ++i) blocked.tick();
++    blocked.bad_reads = 1;
++    blocked.tick();
++    check(blocked.gestureStatus(1, false) == "no_feedback" && blocked.commands.back() == 0,
++          "hold the last valid sample when the retry loses feedback");
++
++    TestServo cancelled(0, -1280, 1280);
++    cancelled.startGesture(1, false);
++    cancelled.stuck = true;
++    for (int i = 0; i < 21; ++i) cancelled.tick();
++    cancelled.bad_reads = 1;
++    check(cancelled.gestureStatus(1, true) == "cancelled" && cancelled.commands.back() == 0,
++          "hold the last valid sample when cancel loses feedback during retry");
++}
++
++static void torque_release()
++{
++    for (bool cancel : {false, true}) {
++        TestServo servo(50, 30, 870);
++        servo.startGesture(3, true);
++        for (int i = 0; i < (cancel ? 12 : 81); ++i) {
++            servo.tick();
++            check(servo.torque, "torque stays on during the gesture");
++        }
++        if (cancel) servo.cancelGesture();
++        check(servo.gestureStatus(3, false) == (cancel ? "cancelled" : "done"), "gesture ended");
++        for (int i = 0; i < 12; ++i) {
++            servo.tick();
++            check(servo.torque, "hold torque for 250 ms after the final write");
++        }
++        servo.hardware_moving = true;
++        const int moving_before = servo.moving_reads;
++        for (int i = 0; i < 50; ++i) servo.tick();
++        const int moving_polls = servo.moving_reads - moving_before;
++        check(moving_polls > 0 && moving_polls <= 4, "bound retries while the hardware reports motion");
++        check(servo.torque, "wait for actual hardware rest");
++        servo.hardware_moving = false;
++        for (int i = 0; i < 13; ++i) servo.tick();
++        check(!servo.torque, "release at the next check after settling");
++        const int moves = servo.moving_reads, torques = servo.torque_reads;
++        for (int i = 0; i < 50; ++i) servo.tick();
++        check(servo.moving_reads == moves, "a released servo needs no background movement reads");
++        check(servo.torque_reads > torques && servo.torque_reads - torques <= 4, "bound idle torque reads");
++    }
++    TestServo manual(50, 30, 870);
++    manual.setAutoTorqueReleaseEnabled(false);
++    manual.startGesture(4, true);
++    manual.cancelGesture();
++    for (int i = 0; i < 20; ++i) manual.tick();
++    check(manual.torque, "respect disabled automatic release");
++}
++
++static void still_photo()
++{
++    auto yaw_servo = std::make_unique<TestServo>(0, -1280, 1280);
++    auto pitch_servo = std::make_unique<TestServo>(50, 30, 870);
++    auto& yaw = *yaw_servo;
++    auto& pitch = *pitch_servo;
++    stackchan::motion::Motion motion(std::move(yaw_servo), std::move(pitch_servo));
++    GetHAL().now = 1000;
++    motion.init();
++    yaw.hardware_moving = true;
++    check(!motion.tryHoldStillForPhoto(), "wait for yaw hardware");
++    yaw.hardware_moving = false;
++    pitch.hardware_moving = true;
++    check(!motion.tryHoldStillForPhoto(), "wait for pitch hardware");
++    pitch.hardware_moving = false;
++    pitch.startGesture(1, true);
++    check(!motion.tryHoldStillForPhoto(), "wait through a gesture reversal");
++    pitch.cancelGesture();
++    GetHAL().now += 20;
++    motion.update();
++    const auto yaw_writes = yaw.commands.size();
++
++    auto hold = motion.tryHoldStillForPhoto();
++    check(hold.owns_lock(), "allow a still photo");
++    motion.moveYawWithSpeed(400, 150);
++    GetHAL().now += 20;
++    std::thread([&] { motion.update(); }).join();
++    check(yaw.commands.size() == yaw_writes, "defer a turn during capture");
++    hold.unlock();
++    check(!motion.tryHoldStillForPhoto(), "wait for a queued turn");
++    motion.update();
++    check(yaw.commands.size() == yaw_writes + 1, "resume the turn after capture");
++}
++
++int main()
++{
++    still_photo();
++    sweep(true, 30, {130, 50, 130, 50});
++    sweep(true, 850, {770, 850, 770, 850});
++    sweep(false, 0, {-80, 80, -80, 80, 0});
++    sweep(false, -1280, {-1200, -1280, -1200, -1280});
++    sweep(false, 1280, {1200, 1280, 1200, 1280});
++    endpoint_feedback();
++    loaded_strokes();
++    torque_release();
++    TestServo servo(100, 30, 870);
++    servo.feedback = false;
++    check(servo.startGesture(1, true) == "no_feedback", "refuse missing initial position");
++    servo.feedback = true;
++    servo.startGesture(2, true);
++    check(servo.startGesture(3, true) == "busy", "concurrent start");
++    check(servo.gestureStatus(3, true) == "unknown" && servo.gestureRunning(), "stale cancel");
++    servo.stuck = true;
++    for (int i = 0; i < 22; ++i) servo.tick();
++    check(servo.gestureStatus(2, false) == "missed_target" && servo.commands.back() == 100, "stuck servo");
++    servo.stuck = false;
++    servo.startGesture(3, true);
++    servo.ack_delay_ms = 11;  // A slow ack finishes 9 ms before the next scheduled tick.
++    auto writes = servo.commands.size();
++    servo.tick();
++    servo.ack_delay_ms = 0;
++    servo.tick(9);
++    check(servo.commands.size() == writes + 2, "keep the next scheduled frame after slow ack");
++    servo.tick(9);
++    check(servo.commands.size() == writes + 2, "ignore an early wake");
++    servo.feedback_delay_ms = 21;  // Pre-write driver feedback pushes this setpoint past the deadline.
++    servo.tick(11);
++    servo.feedback_delay_ms = 0;
++    writes = servo.commands.size();
++    servo.tick(1);
++    check(servo.commands.size() == writes, "drop a bunched UART write");
++    servo.tick(19);
++    check(servo.commands.size() == writes + 1, "resume on the next scheduled tick");
++    check(servo.gestureStatus(3, true) == "cancelled" && servo.commands.back() == servo.measured, "hold on cancel");
++    servo.startGesture(4, true);
++    servo.moveWithSpeed(300, 150);
++    check(servo.gestureStatus(4, false) == "cancelled", "ordinary head move preempts gesture");
++    servo.startGesture(5, true);
++    servo.stall = true;
++    servo.tick();
++    check(servo.gestureStatus(5, false) == "stalled", "driver stall stops trajectory");
++    TestServo limited(70, 50, 100);
++    check(limited.startGesture(6, true) == "limited", "respect narrowed mechanical limits");
++}
+diff --git a/firmware/tests/lipsync_test.cpp b/firmware/tests/lipsync_test.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..95b3ca0a8b6135fbd7e5bfa69b2d28bd8f5ebe1e
+--- /dev/null
++++ b/firmware/tests/lipsync_test.cpp
+@@ -0,0 +1,262 @@
++/*
++ * SPDX-License-Identifier: MIT
++ */
++#include <cmath>
++#include <cstdlib>
++#include <iostream>
++#include <vector>
++#include <stackchan/lipsync/face.h>
++
++namespace {
++
++using namespace stackchan::lipsync;
++
++void expect(bool ok, const char* label)
++{
++    if (!ok) {
++        std::cerr << label << '\n';
++        std::exit(1);
++    }
++}
++
++void expectNear(float actual, float expected, float within, const char* label)
++{
++    if (!(std::abs(actual - expected) <= within)) {
++        std::cerr << label << ": expected " << expected << ", got " << actual << '\n';
++        std::exit(1);
++    }
++}
++
++void expectPose(const VisemeClock& clock, int64_t time_us, Viseme expected, const char* label)
++{
++    Viseme pose;
++    expect(clock.At(time_us, pose) && pose == expected, label);
++}
++
++void expectSilent(const VisemeClock& clock, int64_t time_us, const char* label)
++{
++    Viseme pose;
++    expect(!clock.At(time_us, pose), label);
++}
++
++void testParse()
++{
++    // The same packet the bridge's tests check: closed, EE, OO, then Opus.
++    const uint8_t golden[] = {0x01, 0x35, 0x58};
++    uint16_t visemes = 0;
++    expect(ParseVisemes(golden, sizeof(golden), visemes) && visemes == 0x0135, "golden packet");
++
++    expect(!ParseVisemes(golden, 2, visemes), "poses with no audio");
++    const uint8_t unknown[] = {0x00, 0x09, 0x58};
++    expect(!ParseVisemes(unknown, sizeof(unknown), visemes), "a pose that does not exist");
++    const uint8_t plain[] = {0x58, 0x01, 0x35};  // Opus with no poses in front
++    expect(!ParseVisemes(plain, sizeof(plain), visemes), "the spare bits are zero");
++    expect(visemes == 0x0135, "a refused packet changes nothing");
++}
++
++void testClock()
++{
++    constexpr int64_t kFrame = 120'000, kThird = 40'000, kLatency = VisemeClock::kOutputLatencyUs;
++    VisemeClock clock;
++    expect(!clock.enabled(), "off until the server asks");
++
++    const int64_t first = 1'000'000;
++    clock.Play(0x0135, kFrame, first);
++    expectSilent(clock, first - 1, "before the first frame");
++    expectPose(clock, first, Viseme::Closed, "first third");
++    expectPose(clock, first + kThird, Viseme::EE, "second third");
++    expectPose(clock, first + 2 * kThird, Viseme::OO, "last third");
++    expectPose(clock, first + kFrame + kLatency - 1, Viseme::OO, "last samples still in DMA");
++    expectSilent(clock, first + kFrame + kLatency, "after the only frame");
++
++    // Written while the first is still playing: it starts where the first ends.
++    clock.Play(0x0467, kFrame, 1'060'000);
++    expectPose(clock, first + kFrame - 1, Viseme::OO, "early write preserves the preceding slot");
++    expectPose(clock, first + kFrame, Viseme::AH, "frames chain");
++    expectPose(clock, first + 2 * kFrame + kLatency - 1, Viseme::Schwa, "end of the chained frame");
++
++    // After an underrun all three poses are visible for every phase of the 25 Hz UI tick.
++    const int64_t restart = 2'000'000;
++    clock.Play(0x0135, kFrame, restart);
++    expectSilent(clock, restart - 1, "the gap is silent");
++    for (int64_t phase : {0, 10'000, 20'000, 39'999}) {
++        expectPose(clock, restart + phase, Viseme::Closed, "first closure after underrun");
++        expectPose(clock, restart + phase + kThird, Viseme::EE, "second slot after underrun");
++        expectPose(clock, restart + phase + 2 * kThird, Viseme::OO, "third slot after underrun");
++    }
++
++    // A long reply: the frame playing is always there.
++    int64_t now = 3'000'000;
++    for (int i = 0; i < 20; i++, now += kFrame) {
++        clock.Play(i % 2 ? 0x0333 : 0x0555, kFrame, now);
++        expectPose(clock, 3'000'000 + kLatency + i * kFrame, i % 2 ? Viseme::EE : Viseme::OO, "long reply");
++    }
++}
++
++void testPlaybackTail()
++{
++    VisemeClock clock;
++    constexpr int64_t first = 1'000'000, frame = 120'000;
++    clock.SetEnabled(true);
++    clock.Play(0x0000, frame, first);
++    clock.Play(0x0135, frame, first + 60'000);  // the speaker still has the first frame in DMA
++    const auto start = first + frame + VisemeClock::kOutputLatencyUs;
++    const auto show = start - VisemeClock::kPictureLeadUs;
++    expectPose(clock, show - 1, Viseme::Rest, "buffered rest before speech");
++    expectPose(clock, show, Viseme::Closed, "buffered speech gets the full picture lead");
++
++    // Listening can resume and queue a plain chime while the final vowel is still audible.
++    clock.SetEnabled(false);
++    for (int i = 0; i < 6; ++i) {
++        clock.Play(kNoVisemes, 10'000, start + 60'000 + i * 10'000);
++    }
++    expectPose(clock, start + frame - 1, Viseme::OO, "committed tail survives the end of speech");
++    expectSilent(clock, start + frame, "pose expires with the last sample");
++
++    clock.SetEnabled(true);
++    clock.Play(0x0135, frame, start + frame + 10'000);
++    expectSilent(clock, start + frame + 9'999, "no pose before the next write");
++    expectPose(clock, start + frame + 10'000, Viseme::Closed, "next utterance starts with its closure");
++    expectPose(clock, start + 2 * frame + 60'000 - 1, Viseme::OO, "plain PCM counts toward the speaker clock");
++    expectSilent(clock, start + 2 * frame + 60'000, "next utterance expires on time");
++}
++
++void testGoals()
++{
++    const MouthPose closed = MouthGoal(Viseme::Closed, Mood::Neutral);
++    expectNear(closed.width, 76, 0, "closed width");
++    expectNear(closed.height, 4, 0, "closed height");
++    expectNear(closed.bend, 0, 0, "closed bend");
++
++    // Thinking: short, to one side, a little askew.
++    const MouthPose thinking = MouthGoal(Viseme::Rest, Mood::Doubt);
++    expectNear(thinking.width, 52, 0, "thinking width");
++    expectNear(thinking.x, 6, 0, "thinking x");
++    expectNear(thinking.y, 1, 0, "thinking y");
++    expectNear(thinking.tilt, -1, 0, "thinking tilt");
++    expectNear(MouthGoal(Viseme::AH, Mood::Doubt).width, 54 - 24 * 0.2f * 0.34f, 1e-4f, "speaking while thinking");
++
++    // A smile bends the closed mouth fully and leaves OO almost round.
++    expectNear(MouthGoal(Viseme::Rest, Mood::Happy).bend, 12, 0, "smile");
++    expectNear(MouthGoal(Viseme::OO, Mood::Happy).bend, 0.6f, 1e-4f, "smiling OO");
++    expectNear(MouthGoal(Viseme::AH, Mood::Sad).y, 2, 0, "the mouth opens about the line it closes on");
++}
++
++void testMotion()
++{
++    const MouthPose rest = MouthGoal(Viseme::Rest, Mood::Neutral), ah = MouthGoal(Viseme::AH, Mood::Neutral);
++    const auto opened = [&](const MouthPose& pose) { return (pose.height - rest.height) / (ah.height - rest.height); };
++
++    MouthMotion once(rest);
++    once.step(ah, MouthMotion::kSpeech, false, 0.04f);
++    expectNear(opened(once.pose()), 0.874f, 0.005f, "one pose's time opens the mouth 87%");
++
++    MouthMotion twice(rest);
++    twice.step(ah, MouthMotion::kSpeech, false, 0.02f);
++    twice.step(ah, MouthMotion::kSpeech, false, 0.02f);
++    expectNear(twice.pose().height, once.pose().height, 1e-3f, "the tick length does not matter");
++    expectNear(twice.pose().width, once.pose().width, 1e-3f, "the tick length does not matter");
++
++    MouthMotion settle(rest);
++    for (int i = 0; i < 50; i++) {
++        settle.step(ah, MouthMotion::kSpeech, false, 0.02f);
++        expect(settle.pose().height <= ah.height + 1e-3f, "no overshoot");
++    }
++    expectNear(settle.pose().height, ah.height, 1e-2f, "settles on the goal");
++
++    // P, B and M shut the lips within the tick, while the width still eases.
++    const MouthPose closed = MouthGoal(Viseme::Closed, Mood::Neutral);
++    settle.step(closed, MouthMotion::kSpeech, true, 0.02f);
++    expectNear(settle.pose().height, closed.height, 0, "closure height");
++    expectNear(settle.pose().shoulder, closed.shoulder, 0, "closure shoulder");
++    expect(settle.pose().width > ah.width && settle.pose().width < closed.width, "closure width eases");
++}
++
++void testFill()
++{
++    constexpr int kWidth = 112, kHeight = 72, kGuard = 3 * kWidth;
++    constexpr Point kCentre = {56, 30};
++    Point outline[kMouthPoints];
++    const auto render = [&](const MouthPose& pose, Point centre, Box& box) {
++        std::vector<uint8_t> image(kGuard + kWidth * kHeight + kGuard, 0);
++        MouthOutline(pose, centre, outline);
++        box = Fill(outline, kMouthPoints, image.data() + kGuard, kWidth, kHeight);
++        for (int i = 0; i < kGuard; i++) {
++            expect(image[i] == 0 && image[image.size() - 1 - i] == 0, "nothing outside the picture");
++        }
++        return std::vector<uint8_t>(image.begin() + kGuard, image.end() - kGuard);
++    };
++    const auto ink = [](const std::vector<uint8_t>& image) {
++        float sum = 0;
++        for (uint8_t pixel : image) sum += pixel;
++        return sum / 255;
++    };
++
++    Box box;
++    const MouthPose ah = MouthGoal(Viseme::AH, Mood::Neutral);
++    const auto open  = render(ah, kCentre, box);
++    expect(box.left >= 56 - 28 && box.right <= 56 + 28 && box.top >= 30 - 18 && box.bottom <= 30 + 18,
++           "the open mouth is where its pose says");
++    expect(ink(open) > 0.7f * ah.width * ah.height && ink(open) < ah.width * ah.height, "the open mouth is filled");
++    for (int y = 0; y < kHeight; y++) {
++        for (int x = 0; x < kWidth; x++) {
++            const int inside = y >= box.top && y < box.bottom && x >= box.left && x < box.right;
++            expect(inside || open[y * kWidth + x] == 0, "nothing outside the box");
++            expect(std::abs(open[y * kWidth + x] - open[y * kWidth + kWidth - 1 - x]) <= 2, "left matches right");
++        }
++    }
++    expect(open[30 * kWidth + 56] == 255, "solid in the middle");
++    expect(std::abs(box.top + box.bottom - 2 * 30) <= 1, "opens as far up as down");
++
++    // The closed mouth is a bar 76 by 4 with round ends.
++    const auto closed = render(MouthGoal(Viseme::Closed, Mood::Neutral), kCentre, box);
++    expectNear(ink(closed), 76 * 4, 76 * 4 * 0.1f, "closed mouth area");
++    expect(box.bottom - box.top <= 5, "closed mouth height");
++
++    // Every pose in every mood fits the picture, tilted as far as the face tilts it.
++    for (int mood = 0; mood < 6; mood++) {
++        for (int viseme = 0; viseme < kVisemes; viseme++) {
++            for (float tilt : {-10.0f, 10.0f}) {
++                MouthPose pose = MouthGoal(static_cast<Viseme>(viseme), static_cast<Mood>(mood));
++                pose.tilt += tilt;
++                render(pose, kCentre, box);
++                expect(box.left > 0 && box.top > 0 && box.right < kWidth && box.bottom < kHeight, "poses fit");
++            }
++        }
++    }
++
++    // One that hangs off the picture is cut at its edge.
++    render(ah, {-10, -5}, box);
++    expect(box.left == 0 && box.top == 0 && box.right > 0 && box.bottom > 0, "cut at the edge");
++    render(ah, {300, 300}, box);
++    expect(box.right <= box.left || box.bottom <= box.top, "off the picture");
++}
++
++void testStroke()
++{
++    constexpr int kWidth = 24, kHeight = 12;
++    Point stroke[kStrokePoints];
++    StrokeOutline({3, 5}, {11, 3}, {21, 9}, 3.4f, stroke);
++    std::vector<uint8_t> image(kWidth * kHeight, 0);
++    const Box box = Fill(stroke, kStrokePoints, image.data(), kWidth, kHeight);
++    expect(box.left >= 1 && box.right <= 23 && box.top >= 1 && box.bottom <= 11, "stroke bounds");
++    float sum = 0;
++    for (uint8_t pixel : image) sum += pixel;
++    // About its length times its thickness, with half a circle at each end.
++    expectNear(sum / 255, 19.2f * 3.4f + 3.14159f * 1.7f * 1.7f, 6, "stroke area");
++    expect(image[5 * kWidth + 12] == 255, "solid along the middle");
++}
++
++}  // namespace
++
++int main()
++{
++    testParse();
++    testClock();
++    testPlaybackTail();
++    testGoals();
++    testMotion();
++    testFill();
++    testStroke();
++    return 0;
++}
+diff --git a/firmware/tests/stubs/hal/hal.h b/firmware/tests/stubs/hal/hal.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..c421a516d1d6b2c73b639353f89590301d379994
+--- /dev/null
++++ b/firmware/tests/stubs/hal/hal.h
+@@ -0,0 +1,12 @@
++#pragma once
++#include <cstdint>
++
++struct TestHal {
++    uint32_t now = 0;
++    uint32_t millis() const { return now; }
++};
++
++inline TestHal& GetHAL() {
++    static TestHal hal;
++    return hal;
++}
+diff --git a/tools/verify_saga_image.py b/tools/verify_saga_image.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..bdf9e9ec95809fc1b900078ce4171478e164bb14
+--- /dev/null
++++ b/tools/verify_saga_image.py
+@@ -0,0 +1,47 @@
++"""Check a StackChan application image before flashing. Run with ESP-IDF's Python."""
++
++import argparse
++import hashlib
++import struct
++from pathlib import Path
++
++from esptool.bin_image import LoadFirmwareImage
++
++
++# The first robot-tested build with both voice fixes predates the embedded profile.
++TESTED_IMAGE = "fc3c3d5ce3d5c06e5ea975e2a2f8d5fd7278d3af21e873b8657c31ba2fb232b7"
++VOICE_PROFILE = b"stackchan-saga-voice-v1\0"
++
++
++def verify(path):
++    data = path.read_bytes()
++    digest = hashlib.sha256(data).hexdigest()
++    if digest == TESTED_IMAGE:
++        return digest
++
++    try:
++        image = LoadFirmwareImage("esp32s3", data)
++        # esp_app_desc_t starts with the magic word and has a 32-byte project_name at offset 48.
++        magic, project = struct.unpack_from("<I44x32s", image.segments[0].data)
++    except (IndexError, RuntimeError, struct.error, TypeError) as exc:
++        raise ValueError("Invalid or truncated ESP32-S3 image") from exc
++    if (image.chip_id != image.ROM_LOADER.IMAGE_CHIP_ID
++            or magic != 0xABCD5432 or project.rstrip(b"\0") != b"stack-chan"):
++        raise ValueError("Expected the StackChan application for ESP32-S3")
++    if (not image.append_digest or image.stored_digest != image.calc_digest
++            or image.checksum != image.calculate_checksum()):
++        raise ValueError("Firmware image failed its integrity check")
++    if not any(VOICE_PROFILE in segment.data for segment in image.segments):
++        raise ValueError("Unrecognized Saga voice build. Rebuild from firmware/ before flashing.")
++    return digest
++
++
++if __name__ == "__main__":
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("image", type=Path)
++    args = parser.parse_args()
++    try:
++        digest = verify(args.image)
++    except (OSError, ValueError) as exc:
++        parser.exit(1, f"{args.image}: {exc}\n")
++    print(f"Verified Saga voice firmware  {digest}  {args.image}")

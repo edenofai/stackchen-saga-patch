@@ -115,7 +115,7 @@ Saga upgrades M5Stack StackChan 1.6.2. This repository builds it directly from [
 
 Start in this repository. The [firmware build guide](firmware/README.md) covers fetching dependencies, building with ESP-IDF 6.1, verifying the exact image, and installing it on the robot.
 
-If you maintain a separate M5Stack checkout at `0808a479`, you can apply the [generated Saga patch](patches/stackchan-v1.6.2-saga.patch) at its root before fetching dependencies.
+If you maintain a separate M5Stack checkout at `0808a479`, you can apply the [generated Saga patch](patches/stackchan-v1.6.2-saga-v0.2.patch) at its root before fetching dependencies.
 
 On hardware, we verified the flashed image by reading it back. StackChan negotiated lip-sync, played English and Mandarin replies with mouth cues, and returned to listening after each phrase. Earlier hardware checks covered skipping a forced update at startup, nodding, shaking the head, and sending a 320 × 240 photo to the Mac.
 
