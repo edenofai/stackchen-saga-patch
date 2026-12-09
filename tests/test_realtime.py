@@ -197,10 +197,11 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             for i in range(len(calls)):
                 item = (await self.events.get())["item"]
                 self.assertEqual(item["call_id"], str(i))
+                result = json.loads(item["output"])
                 if i in (2, 4):
-                    self.assertIn("error", json.loads(item["output"]))
-                if i == 3:
-                    result = json.loads(item["output"])
+                    self.assertIn("error", result)
+                    self.assertNotIn("message", result)
+                elif i == 3:
                     self.assertEqual(result["answer"], "Rain expected.")
                     self.assertEqual(result["sources"][0]["title"], "Example forecast")
             self.assertEqual((await self.events.get())["type"], "response.create")

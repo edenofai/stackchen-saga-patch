@@ -16,6 +16,10 @@ from stackchan.tools import (
     REGISTRY,
     SEARCH_INSTRUCTIONS,
     Toolbox,
+    camera,
+    emotion,
+    head,
+    search,
     system_prompt,
     tool_specs,
 )
@@ -46,12 +50,16 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
             ["show_emotion", "end_conversation", "search_web", "look", "nod", "shake_head", "take_photo"],
         )
 
-        self.assertEqual(await by_name["show_emotion"].ainvoke({"emotion": "happy"}), {"sent": "happy"})
-        self.assertEqual(await by_name["look"].ainvoke({"yaw": -10, "pitch": 20}), {"moved": True})
+        self.assertEqual(await by_name["show_emotion"].ainvoke({"emotion": "happy"}),
+                         {"sent": "happy", "message": emotion.SUCCESS_MESSAGE.format(emotion="happy")})
+        self.assertEqual(await by_name["look"].ainvoke({"yaw": -10, "pitch": 20}),
+                         {"moved": True, "message": head.LOOK_SUCCESS_MESSAGE.format(yaw=-10, pitch=20)})
         photo_reply = await by_name["take_photo"].ainvoke({})
         self.assertTrue(photo_reply["success"])
+        self.assertEqual(photo_reply["message"], camera.SUCCESS_MESSAGE)
         self.assertTrue(toolbox.ctx.latest_photo.startswith("data:image/jpeg;base64,"))
-        self.assertEqual(await by_name["search_web"].ainvoke({"query": "weather"}), {"answer": "Sunny.", "sources": []})
+        self.assertEqual(await by_name["search_web"].ainvoke({"query": "weather"}),
+                         {"answer": "Sunny.", "sources": [], "message": search.SUCCESS_MESSAGE})
         self.assertTrue((await by_name["end_conversation"].ainvoke({}))["success"])
         self.assertTrue(self.device.goodbye)
 
@@ -117,6 +125,10 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
     async def test_device_errors_return_structured_error_via_langchain_ainvoke(self):
         toolbox = Toolbox(self.device, self.prompts, self.search)
         look_tool = {t.name: t for t in toolbox.langchain_tools()}["look"]
+
+        rejected = {"isError": True, "content": [{"type": "text", "text": "Move rejected"}]}
+        self.device.rpc.return_value = rejected
+        self.assertEqual(await look_tool.ainvoke({"yaw": 0, "pitch": 20}), rejected)
 
         self.device.rpc.side_effect = TimeoutError()
         self.assertEqual(

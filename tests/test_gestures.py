@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, call, patch
 from stackchan.camera import CAMERA
 from stackchan.realtime import Conversation
 from stackchan.tools import HEAD, NATIVE_GESTURES, Toolbox
+from stackchan.tools.head import NOD_SUCCESS_MESSAGE, SHAKE_HEAD_SUCCESS_MESSAGE
 
 
 class GestureTest(unittest.IsolatedAsyncioTestCase):
@@ -45,7 +46,7 @@ class GestureTest(unittest.IsolatedAsyncioTestCase):
                     await asyncio.gather(*head.gestures)
                 after = asyncio.get_running_loop().time()
                 self.assertFalse(head.lock.locked())
-                self.assertEqual(result, {"success": True})
+                self.assertTrue(result["success"])
                 self.assertGreaterEqual(head.still_at, before + head.GESTURE_SETTLE)
                 self.assertLessEqual(head.still_at, after + head.GESTURE_SETTLE)
                 start, *polls = self.device.read.await_args_list
@@ -64,7 +65,7 @@ class GestureTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("limited", result["error"])
         self.device.read.side_effect = [{"state": "running"}, {"state": "missed_target"}]  # failed once under way
         result, _ = await self.toolbox.call("nod", "{}")
-        self.assertEqual(result, {"success": True})
+        self.assertTrue(result["success"])
         with self.assertLogs(level="WARNING") as logs:
             await asyncio.gather(*head.gestures)
         self.assertIn("missed_target", logs.output[0])
@@ -98,7 +99,7 @@ class GestureTest(unittest.IsolatedAsyncioTestCase):
         self.device.read.side_effect = None
         self.device.read.return_value = {"state": "running"}  # started but never finished: the reply goes on
         result, _ = await self.toolbox.call("nod", "{}")
-        self.assertEqual(result, {"success": True})
+        self.assertTrue(result["success"])
         with self.assertLogs(level="WARNING"):
             await asyncio.gather(*head.gestures)
         # Either way the robot is told to stop, in case the gesture is still running.
@@ -124,7 +125,7 @@ class GestureTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(photo)
         self.assertLess(clock(), still)
         result, _ = await self.toolbox.call("nod", "{}")
-        self.assertEqual(result, {"success": True})
+        self.assertTrue(result["success"])
         self.assertGreaterEqual(reads[0], still - 0.001)
 
     async def test_invalid_arguments_and_missing_gestures_send_nothing(self):
@@ -164,9 +165,10 @@ class GestureTest(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(await task)
         items = [c.args[0]["item"] for c in api.send_json.await_args_list if "item" in c.args[0]]
         # The shake had started, so its call had returned, and it runs to its end.
-        self.assertEqual([(item["call_id"], json.loads(item["output"])) for item in items],
-                         [("one", {"success": True}), *((c["call_id"], {"error": "Interrupted by the user"})
-                                                        for c in calls[1:])])
+        self.assertEqual([(item["call_id"], json.loads(item["output"])) for item in items], [
+            ("one", {"success": True, "message": SHAKE_HEAD_SUCCESS_MESSAGE}),
+            *((c["call_id"], {"error": "Interrupted by the user"}) for c in calls[1:]),
+        ])
         self.device.rpc.assert_not_awaited()  # nothing stopped the shake, and the look never started
 
     async def test_movements_and_photo_take_turns_in_order(self):
@@ -219,4 +221,4 @@ class GestureTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(await task)
         items = [c.args[0]["item"] for c in api.send_json.await_args_list if "item" in c.args[0]]
         self.assertEqual([item["call_id"] for item in items], ["nod", "face"])  # results keep the model's order
-        self.assertEqual(json.loads(items[0]["output"]), {"success": True})
+        self.assertEqual(json.loads(items[0]["output"]), {"success": True, "message": NOD_SUCCESS_MESSAGE})

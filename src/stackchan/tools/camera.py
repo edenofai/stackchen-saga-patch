@@ -8,10 +8,10 @@ from ._base import NoArgs, ToolContext, handle_device_errors
 
 
 INSTRUCTIONS = (
-    "When the user asks what you see or asks you to inspect an object, call 'take_photo' once and answer from "
-    "the returned image. If asked just to turn or look left or right, use look alone. If capture fails or the "
-    "image is unclear, tell the user."
+    "When the user asks what you see or asks you to inspect an object,"
+    "call 'take_photo' and answer with the returned image."
 )
+SUCCESS_MESSAGE = "You captured a new photo."
 
 
 def make_take_photo(ctx: ToolContext) -> BaseTool:
@@ -26,6 +26,6 @@ def make_take_photo(ctx: ToolContext) -> BaseTool:
         async with ctx.head.lock:  # after the movements asked for before it; the firmware waits for them to stop
             jpeg = await ctx.device.camera.take_photo(ctx.device.rpc)
         ctx.latest_photo = "data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii")
-        return {"success": True, "message": "Answer the user's visual question with the attached photo."}
+        return {"success": True, "message": SUCCESS_MESSAGE}
 
     return take_photo

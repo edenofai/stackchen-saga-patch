@@ -270,7 +270,10 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(system.startswith("Test prompt\n\n"))
             self.assertTrue(system.endswith(self.prompts["system/spoken"]))
             results = [(m["role"], json.loads(m["content"])) for m in second["messages"][-2:]]
-            self.assertEqual(results, [("tool", {"sent": "happy"}), ("tool", {"moved": True})])
+            self.assertEqual(results, [
+                ("tool", {"sent": "happy", "message": tools.emotion.SUCCESS_MESSAGE.format(emotion="happy")}),
+                ("tool", {"moved": True, "message": tools.head.LOOK_SUCCESS_MESSAGE.format(yaw=-20, pitch=10)}),
+            ])
             await device.close()
 
             # A new connection from the same robot remembers the conversation.
@@ -332,8 +335,10 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([name for name, _ in itertools.groupby(rpc["name"] for rpc in self.rpcs)],
                              [NATIVE_GESTURES["nod"], NATIVE_GESTURES["shake_head"]])
             results = [m for m in self.requests[1]["messages"] if m["role"] == "tool"]
-            self.assertEqual([(m["tool_call_id"], json.loads(m["content"])) for m in results],
-                             [("call-nod", {"success": True}), ("call-shake_head", {"success": True})])
+            self.assertEqual([(m["tool_call_id"], json.loads(m["content"])) for m in results], [
+                ("call-nod", {"success": True, "message": tools.head.NOD_SUCCESS_MESSAGE}),
+                ("call-shake_head", {"success": True, "message": tools.head.SHAKE_HEAD_SUCCESS_MESSAGE}),
+            ])
             await device.close()
 
     async def test_native_gesture_abort_before_start_acknowledgement(self):
@@ -412,8 +417,13 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             await self.reply(device)
             messages = self.requests[1]["messages"]
             self.assertEqual([c["id"] for c in messages[-4]["tool_calls"]], ["call-look", "call-take_photo"])
-            self.assertEqual([(m["tool_call_id"], m["content"]) for m in messages[-3:-1]],
-                             [("call-look", '{"moved": true}'), ("call-take_photo", "Interrupted by the user.")])
+            look_result, photo_result = messages[-3:-1]
+            self.assertEqual(look_result["tool_call_id"], "call-look")
+            self.assertEqual(json.loads(look_result["content"]), {
+                "moved": True, "message": tools.head.LOOK_SUCCESS_MESSAGE.format(yaw=30, pitch=40),
+            })
+            self.assertEqual((photo_result["tool_call_id"], photo_result["content"]),
+                             ("call-take_photo", "Interrupted by the user."))
             self.assertEqual(messages[-1], {"role": "user", "content": "Never mind."})
             await device.close()
 
@@ -468,7 +478,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.speech.spoken, [("Good night!", "english")])
             self.assertIn(tools.GOODBYE_INSTRUCTIONS, self.requests[0]["messages"][0]["content"])
             self.assertEqual(json.loads(self.requests[1]["messages"][-1]["content"])["message"],
-                             "Say a short goodbye now. You stop listening after it.")
+                             tools.conversation.SUCCESS_MESSAGE)
 
     async def test_lookup_face(self):
         async with asyncio.timeout(10):
