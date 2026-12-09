@@ -14,7 +14,7 @@ class GestureTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.device = SimpleNamespace(tools={HEAD, CAMERA, *NATIVE_GESTURES.values()}, read=AsyncMock(),
                                       rpc=AsyncMock(return_value={}))
-        self.toolbox = Toolbox(self.device, {})
+        self.toolbox = Toolbox(self.device, {"personality": "Test persona."})
 
     def test_discovery(self):
         for capabilities in (set(), {HEAD}, set(NATIVE_GESTURES.values())):

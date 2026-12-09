@@ -3,6 +3,7 @@ import base64
 import json
 import struct
 import unittest
+from datetime import datetime, timezone
 from unittest import mock
 
 from aiohttp import FormData, WSMessage, WSMsgType, web
@@ -45,7 +46,8 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(body["tools"][0]["external_web_access"])
             self.assertEqual(body["max_tool_calls"], 1)
             self.assertEqual(body["model"], "gpt-5.4-mini")
-            self.assertRegex(body["instructions"], r"^The bridge's local date is \d{4}-\d\d-\d\d\. ")
+            day = getattr(self, "search_date", r"\d{4}-\d\d-\d\d")
+            self.assertRegex(body["instructions"], rf"^The user's local date is {day}\. ")
             if body["input"] == "fail":
                 raise web.HTTPServiceUnavailable()
             self.assertEqual(body["input"], "weather forecast for Shanghai today")
@@ -139,13 +141,15 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.connected.empty())
 
     async def test_conversation_with_gesture_and_audio(self):
+        clock = self.enterContext(mock.patch("stackchan.device.datetime"))
+        clock.now.return_value = datetime(2026, 12, 9, 15, 59, tzinfo=timezone.utc)
         async with asyncio.timeout(8):
             device = await self.client.ws_connect("/xiaozhi/ws", headers={
                 "Authorization": "Bearer robot-secret",
             })
             await device.send_json({"type": "hello", "transport": "websocket", "version": 3,
                                     "audio_params": {"format": "opus", "channels": 1, "sample_rate": 16000},
-                                    "features": {"mcp": True, "saga_viseme_v1": True}})
+                                    "features": {"mcp": True, "saga_viseme_v1": True}, "timezone": "CST-8"})
             hello = await device.receive_json()
             self.assertEqual(hello["audio_params"]["sample_rate"], 24000)
             self.assertNotIn("features", hello)  # Realtime audio has no mouth cues, so lip-sync stays off
@@ -186,6 +190,11 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
                      ("look", {"yaw": 0, "pitch": 99}),
                      ("search_web", {"query": "weather forecast for Shanghai today"}),
                      ("search_web", {"query": "fail"})]
+            await api.send_json({"type": "input_audio_buffer.committed"})
+            first_reply = await self.events.get()
+            self.assertTrue(first_reply["response"]["instructions"].endswith("2026-12-09 23:59:00+08:00."))
+            clock.now.return_value = datetime(2026, 12, 9, 16, tzinfo=timezone.utc)
+            self.search_date = "2026-12-09"
             await api.send_json({"type": "response.created", "response": {"id": "r1"}})
             await api.send_json({"type": "response.done", "response": {
                 "id": "r1", "status": "completed", "output": [
@@ -204,7 +213,7 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
                 elif i == 3:
                     self.assertEqual(result["answer"], "Rain expected.")
                     self.assertEqual(result["sources"][0]["title"], "Example forecast")
-            self.assertEqual((await self.events.get())["type"], "response.create")
+            self.assertEqual(await self.events.get(), first_reply)
             # Each lookup puts up a doubtful face, and the answer's first audio clears it.
             self.assertEqual([(await device.receive_json())["emotion"] for _ in range(2)], ["doubtful"] * 2)
 
@@ -382,11 +391,12 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
 
 class TurnTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        api = mock.MagicMock()
-        api.send_json = mock.AsyncMock()
+        self.api = mock.MagicMock(send_json=mock.AsyncMock())
         self.device = Device(None, {"version": 3}, "http://bridge/vision")
-        self.conversation = Conversation(self.device, api, mock.Mock(), "marin")
-        self.api = api
+        self.device.local_now = mock.Mock(return_value=datetime(2026, 12, 9, 16, tzinfo=timezone.utc))
+        self.conversation = Conversation(self.device, self.api, mock.Mock(**{"instructions.return_value": "Persona."}), "marin")
+        self.create = {"type": "response.create", "response": {
+            "instructions": "Persona.\n\nThe current local date and time is 2026-12-09 16:00:00+00:00."}}
 
     async def send(self, kind, **fields):
         event = json.dumps({"type": kind, **fields})
@@ -403,13 +413,13 @@ class TurnTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.api.send_json.await_args_list, [
             mock.call({"type": "conversation.item.create", "item": {"type": "message", "role": "user", "content": [
                 {"type": "input_text", "text": "Hi, Stack Chan"}]}}),
-            mock.call({"type": "response.create"})])
+            mock.call(self.create)])
         self.device.send.assert_awaited_once_with("tts", state="start")
         self.assertTrue(self.device.turn_busy())
 
     async def test_interrupt_before_response_is_created(self):
         await self.send("input_audio_buffer.committed")
-        self.api.send_json.assert_awaited_once_with({"type": "response.create"})
+        self.api.send_json.assert_awaited_once_with(self.create)
         await self.conversation.interrupt()
         await self.send("response.created", response={"id": "old"})
         self.api.send_json.assert_awaited_with({"type": "response.cancel", "response_id": "old"})
@@ -417,7 +427,9 @@ class TurnTest(unittest.IsolatedAsyncioTestCase):
         await self.send("response.done", response={"id": "old", "status": "cancelled", "output": []})
         self.assertTrue(self.conversation.audio.empty())
         self.assertFalse(self.device.turn_busy())
+        self.device.local_now.return_value = self.device.local_now.return_value.replace(minute=1)
         await self.send("input_audio_buffer.committed")
+        self.assertTrue(self.api.send_json.await_args.args[0]["response"]["instructions"].endswith("16:01:00+00:00."))
         await self.send("response.created", response={"id": "next"})
         await self.send("response.output_audio.delta", response_id="next", item_id="new-audio", delta="AAAA")
         self.assertEqual(self.conversation.audio.get_nowait(), ("new-audio", bytes(3), False))
@@ -436,7 +448,7 @@ class TurnTest(unittest.IsolatedAsyncioTestCase):
             if not committed_first:
                 self.api.send_json.assert_not_awaited()
                 await self.send("input_audio_buffer.committed")
-            self.api.send_json.assert_awaited_once_with({"type": "response.create"})
+            self.api.send_json.assert_awaited_once_with(self.create)
             await self.send("response.created", response={"id": "new"})
             await self.send("response.done", response=old)
             self.assertTrue(self.device.turn_busy())

@@ -3,8 +3,10 @@
 import asyncio
 import json
 import logging
+import re
 import uuid
 from collections import deque
+from datetime import datetime, timedelta, timezone
 
 from aiohttp import WSMsgType
 
@@ -20,6 +22,21 @@ IDLE = 120
 GOODBYE = 3  # quiet seconds after StackChan's goodbye, enough for queued audio and a follow-up reply to start
 
 
+def parse_timezone(value):
+    """Interpret one of the firmware's fixed-offset POSIX TZ settings."""
+    if not isinstance(value, str):
+        return None
+    match = re.fullmatch(r"[A-Za-z]{3,}([+-]?)([0-9]{1,2})(?::([0-5][0-9]))?", value)
+    if not match:
+        return None
+    sign, hours, minutes = match.groups()
+    magnitude = int(hours) * 60 + int(minutes or 0)
+    offset = magnitude if sign == "-" else -magnitude  # POSIX counts hours west of UTC
+    if not -12 * 60 <= offset <= 14 * 60:
+        return None
+    return timezone(timedelta(minutes=offset))
+
+
 class Device:
     # Seconds of audio kept queued on the device to ride out Wi-Fi stalls. The device queues up to
     # 20 frames (2.4 s) and drops the rest. A tap or wake word lets this queue play out before it listens.
@@ -32,6 +49,7 @@ class Device:
         self.id = device_id or "stackchan"  # XiaoZhi firmware sends its MAC address as Device-Id
         self.session_id = uuid.uuid4().hex
         self.audio = Audio(hello["version"], mic_rate)
+        self.timezone = parse_timezone(hello.get("timezone"))
         self.has_mcp = hello.get("features", {}).get("mcp", False)
         # Lip-sync: the backend has mouth cues to send and this robot's firmware asked for them.
         self.visemes = visemes and hello.get("features", {}).get("saga_viseme_v1") is True
@@ -53,6 +71,10 @@ class Device:
         self._epoch = 0
         self.goodbye = False  # end_conversation was called: hang up once StackChan has said goodbye
         self.active_at = asyncio.get_running_loop().time()
+
+    def local_now(self):
+        """Read the bridge clock in this session's timezone, or use the bridge's local timezone."""
+        return datetime.now(timezone.utc).astimezone(self.timezone)
 
     def note_activity(self):
         """Someone is talking, so the idle countdown starts over."""

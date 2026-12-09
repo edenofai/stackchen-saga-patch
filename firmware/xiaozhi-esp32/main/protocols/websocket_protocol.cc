@@ -8,6 +8,7 @@
 #include <esp_log.h>
 #include <arpa/inet.h>
 #include <cJSON.h>
+#include <cstdlib>
 #include <cstring>
 #include "assets/lang_config.h"
 #include <stackchan/lipsync/viseme.h>
@@ -228,10 +229,12 @@ bool WebsocketProtocol::OpenAudioChannel() {
 }
 
 std::string WebsocketProtocol::GetHelloMessage() {
-    // keys: message type, version, audio_params (format, sample_rate, channels)
     cJSON* root = cJSON_CreateObject();
     cJSON_AddStringToObject(root, "type", "hello");
     cJSON_AddNumberToObject(root, "version", version_);
+    if (const char* system_tz = std::getenv("TZ"); system_tz && *system_tz) {
+        cJSON_AddStringToObject(root, "timezone", system_tz);
+    }
     cJSON* features = cJSON_CreateObject();
 #if CONFIG_USE_SERVER_AEC
     cJSON_AddBoolToObject(features, "aec", true);

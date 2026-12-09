@@ -1,7 +1,6 @@
 """Realtime mode's search_web: one OpenAI Responses call with its web search tool."""
 
 import logging
-from datetime import datetime
 
 from aiohttp import ClientError, ClientTimeout
 
@@ -10,8 +9,7 @@ URL = "https://api.openai.com/v1/responses"
 MODEL, EFFORT, TIMEOUT = "gpt-5.4-mini", "low", 40  # the model that searches; seconds to wait for a sourced answer
 
 
-async def web_search(client, url, key, query):
-    today = datetime.now().astimezone().date().isoformat()
+async def web_search(client, url, key, query, today):
     request = {
         "model": MODEL,
         "store": False,
@@ -19,7 +17,7 @@ async def web_search(client, url, key, query):
         "tool_choice": "required",
         "max_tool_calls": 1,
         "reasoning": {"effort": EFFORT},
-        "instructions": f"The bridge's local date is {today}. Search for the requested fact, favor primary sources, "
+        "instructions": f"The user's local date is {today}. Search for the requested fact, favor primary sources, "
                         "and return a concise answer with citations. If the available evidence does not establish "
                         "the answer, say so.",
         "input": query,

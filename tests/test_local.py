@@ -6,6 +6,7 @@ import os
 import struct
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -201,11 +202,12 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await pending).status, 409)
             await device.close()
 
-    async def connect(self, tools, device_id="robot-1", **features):
+    async def connect(self, tools, device_id="robot-1", *, robot_timezone=None, **features):
         device = await self.client.ws_connect("/xiaozhi/ws", headers={
             "Authorization": "Bearer robot-secret", "Device-Id": device_id})
         await device.send_json({"type": "hello", "transport": "websocket", "version": 3,
                                 "audio_params": {"format": "opus", "channels": 1, "sample_rate": 16000},
+                                **({"timezone": robot_timezone} if robot_timezone is not None else {}),
                                 "features": {"mcp": True, **features}})
         self.hello = await device.receive_json()
         self.assertEqual(self.hello["audio_params"]["sample_rate"], 24000)
@@ -244,8 +246,10 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
                 return events, frames
 
     async def test_tools_streamed_speech_and_memory(self):
+        clock = self.enterContext(mock.patch("stackchan.device.datetime"))
+        clock.now.return_value = datetime(2026, 12, 9, 16, tzinfo=timezone.utc)
         async with asyncio.timeout(10):
-            device, _ = await self.connect([HEAD])
+            device, _ = await self.connect([HEAD], robot_timezone="CST-8")
             self.replies = [
                 sse({"role": "assistant", "content": "Hi there!"}, call("show_emotion", {"emotion": "happy"}),
                     call("look", {"yaw": -20, "pitch": 10}, index=1), finish="tool_calls"),
@@ -268,7 +272,9 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
                              ["show_emotion", "end_conversation", "search_web", "look"])
             system = first["messages"][0]["content"]
             self.assertTrue(system.startswith("Test prompt\n\n"))
-            self.assertTrue(system.endswith(self.prompts["system/spoken"]))
+            self.assertIn(self.prompts["system/spoken"], system)
+            self.assertTrue(system.endswith("The current local date and time is 2026-12-10 00:00:00+08:00."))
+            self.assertEqual(second["messages"][0]["content"], system)
             results = [(m["role"], json.loads(m["content"])) for m in second["messages"][-2:]]
             self.assertEqual(results, [
                 ("tool", {"sent": "happy", "message": tools.emotion.SUCCESS_MESSAGE.format(emotion="happy")}),
@@ -277,11 +283,12 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             await device.close()
 
             # A new connection from the same robot remembers the conversation.
-            device, _ = await self.connect([HEAD])
+            device, _ = await self.connect([HEAD], robot_timezone="EST5")
             self.replies = [sse({"content": "You said hello."})]
             await self.say(device, "What did I say?")
             await self.reply(device)
             history = [(m["role"], m.get("content")) for m in self.requests[2]["messages"]]
+            self.assertTrue(history[0][1].endswith("The current local date and time is 2026-12-09 11:00:00-05:00."))
             self.assertIn(("user", "Hello! Look left."), history)
             self.assertIn(("assistant", "I looked **left**."), history)
             self.assertEqual(history[-1], ("user", "What did I say?"))

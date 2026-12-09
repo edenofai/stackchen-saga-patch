@@ -22,7 +22,7 @@ REGISTRY = {prompt.name: prompt for prompt in [
     Prompt("personality", "Personality", BOTH,
            "Who StackChan is and how it behaves. It opens the system prompt in both modes."),
     Prompt("system/spoken", "Spoken replies", LOCAL,
-           "Closes the local system prompt. Kokoro reads every character aloud, so this asks for plain sentences. "
+           "Kokoro reads every character aloud, so this asks for plain sentences. "
            "Realtime speaks natively and doesn't get it."),
     Prompt("local/memory-summary", "Memory summary", LOCAL,
            "Rewrites older turns as a summary once a conversation grows long. {messages} is replaced by the "
@@ -35,6 +35,10 @@ REGISTRY = {prompt.name: prompt for prompt in [
 
 class PromptError(Exception):
     pass
+
+
+def with_local_time(instructions, when):
+    return f"{instructions}\n\nThe current local date and time is {when.isoformat(sep=' ', timespec='seconds')}."
 
 
 def check(prompt, text):

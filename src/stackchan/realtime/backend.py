@@ -4,12 +4,12 @@ import asyncio
 import base64
 import json
 import logging
-from functools import partial
 
 from aiohttp import ClientSession, ClientTimeout, WSMsgType
 
 from ..audio import RATE
 from ..battery import correct_reading, replace_battery_tag
+from ..prompts import with_local_time
 from ..settings import settings
 from ..status import row
 from ..tools import Toolbox
@@ -94,19 +94,26 @@ class Realtime:
                 logging.info("Device connected to %s", realtime.model)
                 self.prompts.reload()  # prompts edited since the last conversation apply from this one
                 enabled = settings.tools
-                lookup = partial(search.web_search, client, self.responses_url, self.key) if enabled.search_web else None
-                await Conversation(device, api, Toolbox(device, self.prompts, lookup, enabled=enabled),
-                                   realtime.voice).run()
+
+                async def lookup(query):
+                    today = (conversation.turn_time or device.local_now()).date()
+                    return await search.web_search(client, self.responses_url, self.key, query, today)
+
+                toolbox = Toolbox(device, self.prompts, lookup if enabled.search_web else None, enabled=enabled)
+                conversation = Conversation(device, api, toolbox, realtime.voice)
+                await conversation.run()
 
 
 class Conversation:
     def __init__(self, device, api, toolbox, voice):
         self.device, self.api, self.toolbox, self.voice = device, api, toolbox, voice
+        self.system = toolbox.instructions()
         self.response_id = None
         self.user_speaking = False
-        self.reply_pending = False
+        self.turn_time = None
+        self.reply_pending = None  # the pending reply's turn timestamp
         self.reply_in_flight = False
-        device.turn_busy = lambda: (self.user_speaking or self.reply_pending or self.reply_in_flight
+        device.turn_busy = lambda: (self.user_speaking or self.reply_pending is not None or self.reply_in_flight
                                     or self.item_id is not None or not self.audio.empty())
         self.interrupted = False  # applies to the one requested response, including before its ID arrives
         # Reply audio, played by its own task so that the API is read, and calls run, while StackChan talks.
@@ -120,7 +127,7 @@ class Conversation:
         pcm = {"type": "audio/pcm", "rate": RATE}
         await self.api.send_json({"type": "session.update", "session": {
             "type": "realtime", "output_modalities": ["audio"],
-            "instructions": self.toolbox.instructions(),
+            "instructions": self.system,
             "tools": self.tools(),
             "audio": {"input": {"format": pcm, "turn_detection": {
                 "type": "server_vad", "silence_duration_ms": SILENCE_MS, "interrupt_response": False,
@@ -168,7 +175,7 @@ class Conversation:
         """Answer the wake word, which the robot recognized itself, as the user's first line."""
         await self.api.send_json({"type": "conversation.item.create", "item": {
             "type": "message", "role": "user", "content": [{"type": "input_text", "text": words}]}})
-        self.reply_pending = True
+        self.reply_pending = self.device.local_now()
         self.toolbox.begin_turn()
         await self.reply_if_ready()
         if self.reply_in_flight:  # the robot's wait after "tts start" passes while the greeting is generated
@@ -215,10 +222,11 @@ class Conversation:
 
     async def reply_if_ready(self):
         # A committed turn can arrive while the previous response is still finishing.
-        if self.reply_pending and not self.user_speaking and not self.reply_in_flight:
-            self.reply_pending = False
+        if self.reply_pending is not None and not self.user_speaking and not self.reply_in_flight:
+            self.turn_time, self.reply_pending = self.reply_pending, None
             self.reply_in_flight = True
-            await self.api.send_json({"type": "response.create"})
+            await self.api.send_json({"type": "response.create", "response": {
+                "instructions": with_local_time(self.system, self.turn_time)}})
 
     async def read_api(self):
         async for msg in self.api:
@@ -231,7 +239,7 @@ class Conversation:
                 self.device.note_activity()
             elif kind == "input_audio_buffer.committed":
                 self.user_speaking = False
-                self.reply_pending = True
+                self.reply_pending = self.device.local_now()
                 self.device.note_activity()
                 self.toolbox.begin_turn()
                 await self.reply_if_ready()
@@ -257,7 +265,7 @@ class Conversation:
                 self.response_id = None
                 self.reply_in_flight = False
                 if followup:
-                    self.reply_pending = True
+                    self.reply_pending = self.reply_pending or self.turn_time or self.device.local_now()
                 elif not self.interrupted:
                     self.audio.put_nowait((None, b"", False))
                 self.interrupted = False

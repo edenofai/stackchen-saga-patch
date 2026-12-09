@@ -142,11 +142,14 @@ WebSocket text frames carry JSON. The most common `"type"` values and their sema
 
 1. **Hello**
    - Sent once the connection is established; announces the device parameters.
+   - `"timezone"` is the ESP32's `TZ` setting copied directly, such as `CST-8` for UTC+08:00.
+     The bridge reads the fixed-offset setting for this connection and uses its own timezone if the field is missing or invalid.
    - Example:
      ```json
      {
        "type": "hello",
        "version": 1,
+       "timezone": "CST-8",
        "features": {
          "mcp": true,
          "aec": true

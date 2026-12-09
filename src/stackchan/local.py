@@ -12,6 +12,7 @@ from openai import APIError
 
 from . import agent, llm
 from .battery import LEVEL_PLACEHOLDER, fill_battery_level
+from .prompts import with_local_time
 from .sentences import Sentences
 from .settings import settings
 from .status import row
@@ -142,8 +143,9 @@ class Conversation:
         self.reply = None
         device.turn_busy = lambda: self.reply is not None or bool(self.vad.speech)
 
-    def agent(self):
-        return agent.build(self.chat, self.toolbox, self.photo, self.system, self.backend.memory, self.summary)
+    def agent(self, turn_time=None):
+        system = self.system if turn_time is None else with_local_time(self.system, turn_time)
+        return agent.build(self.chat, self.toolbox, self.photo, system, self.backend.memory, self.summary)
 
     async def run(self):
         discovery = asyncio.create_task(self.device.discover())
@@ -235,8 +237,9 @@ class Conversation:
         voicer = asyncio.create_task(voice())
         try:
             sentences, message = Sentences(), None
-            async for chunk, meta in self.agent().astream({"messages": [HumanMessage(text)]}, self.config,
-                                                          stream_mode="messages"):
+            turn = self.agent(self.device.local_now())
+            async for chunk, meta in turn.astream({"messages": [HumanMessage(text)]}, self.config,
+                                                  stream_mode="messages"):
                 if meta.get("langgraph_node") != "model" or not isinstance(chunk, AIMessageChunk):
                     continue
                 if chunk.id != message:  # a new model call after tools: finish the previous one's words
