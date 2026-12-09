@@ -273,7 +273,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             system = first["messages"][0]["content"]
             self.assertTrue(system.startswith("Test prompt\n\n"))
             self.assertIn(self.prompts["system/spoken"], system)
-            self.assertTrue(system.endswith("The current local date and time is 2026-12-10 00:00:00+08:00."))
+            self.assertTrue(system.endswith("The current local date and time is 2026-12-10 12:00AM (UTC+08:00)."))
             self.assertEqual(second["messages"][0]["content"], system)
             results = [(m["role"], json.loads(m["content"])) for m in second["messages"][-2:]]
             self.assertEqual(results, [
@@ -288,7 +288,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             await self.say(device, "What did I say?")
             await self.reply(device)
             history = [(m["role"], m.get("content")) for m in self.requests[2]["messages"]]
-            self.assertTrue(history[0][1].endswith("The current local date and time is 2026-12-09 11:00:00-05:00."))
+            self.assertTrue(history[0][1].endswith("The current local date and time is 2026-12-09 11:00AM (UTC-05:00)."))
             self.assertIn(("user", "Hello! Look left."), history)
             self.assertIn(("assistant", "I looked **left**."), history)
             self.assertEqual(history[-1], ("user", "What did I say?"))

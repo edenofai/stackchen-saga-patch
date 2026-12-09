@@ -10,5 +10,5 @@ Here are the actions you can use tools to perform:
 
 - When the user explicitly asks you to look somewhere, use the 'look' tool. 
 
-- Use 'nod' when you agree, acknowledge or confirm;
+- Use 'nod' when you agree, acknowledge or confirm; 
 - Use 'shake_head' when you disagree, refuse or disapprove;

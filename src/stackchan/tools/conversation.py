@@ -6,10 +6,10 @@ from ._base import NoArgs, ToolContext
 
 
 INSTRUCTIONS = (
-    "When the user says goodbye or good night, or asks you to sleep, call 'end_conversation' tool, "
-    "then say a short goodbye message."
+    "When the user says goodbye or good night, or asks you to sleep,"
+    "call 'end_conversation'."
 )
-SUCCESS_MESSAGE = "You are about to be in sleep mode."
+SUCCESS_MESSAGE = "You are about to enter sleep mode."
 
 
 def make_end_conversation(ctx: ToolContext) -> BaseTool:

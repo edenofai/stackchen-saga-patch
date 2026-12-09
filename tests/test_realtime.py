@@ -192,7 +192,7 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
                      ("search_web", {"query": "fail"})]
             await api.send_json({"type": "input_audio_buffer.committed"})
             first_reply = await self.events.get()
-            self.assertTrue(first_reply["response"]["instructions"].endswith("2026-12-09 23:59:00+08:00."))
+            self.assertTrue(first_reply["response"]["instructions"].endswith("2026-12-09 11:59PM (UTC+08:00)."))
             clock.now.return_value = datetime(2026, 12, 9, 16, tzinfo=timezone.utc)
             self.search_date = "2026-12-09"
             await api.send_json({"type": "response.created", "response": {"id": "r1"}})
@@ -396,7 +396,7 @@ class TurnTest(unittest.IsolatedAsyncioTestCase):
         self.device.local_now = mock.Mock(return_value=datetime(2026, 12, 9, 16, tzinfo=timezone.utc))
         self.conversation = Conversation(self.device, self.api, mock.Mock(**{"instructions.return_value": "Persona."}), "marin")
         self.create = {"type": "response.create", "response": {
-            "instructions": "Persona.\n\nThe current local date and time is 2026-12-09 16:00:00+00:00."}}
+            "instructions": "Persona.\n\nThe current local date and time is 2026-12-09 4:00PM (UTC+00:00)."}}
 
     async def send(self, kind, **fields):
         event = json.dumps({"type": kind, **fields})
@@ -429,7 +429,7 @@ class TurnTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.device.turn_busy())
         self.device.local_now.return_value = self.device.local_now.return_value.replace(minute=1)
         await self.send("input_audio_buffer.committed")
-        self.assertTrue(self.api.send_json.await_args.args[0]["response"]["instructions"].endswith("16:01:00+00:00."))
+        self.assertTrue(self.api.send_json.await_args.args[0]["response"]["instructions"].endswith("4:01PM (UTC+00:00)."))
         await self.send("response.created", response={"id": "next"})
         await self.send("response.output_audio.delta", response_id="next", item_id="new-audio", delta="AAAA")
         self.assertEqual(self.conversation.audio.get_nowait(), ("new-audio", bytes(3), False))

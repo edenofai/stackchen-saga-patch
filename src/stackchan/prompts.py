@@ -38,13 +38,17 @@ class PromptError(Exception):
 
 
 def with_local_time(instructions, when):
-    return f"{instructions}\n\nThe current local date and time is {when.isoformat(sep=' ', timespec='seconds')}."
+    period = "AM" if when.hour < 12 else "PM"
+    clock_time = f"{when.hour % 12 or 12}:{when.minute:02d}{period}"
+    return (f"{instructions}\n\nThe current local date and time is "
+            f"{when.date()} {clock_time} (UTC{when:%:z}).")
 
 
 def check(prompt, text):
     """Return the reasons text cannot replace prompt, if any."""
     if not text.strip():
         return ["Write something. An empty prompt would quietly change how StackChan behaves."]
+    
     missing = [name for name in prompt.placeholders if "{" + name + "}" not in text]
     if missing:
         return [f"Keep {{{name}}}: StackChan fills it in." for name in missing]

@@ -6,7 +6,6 @@ from pydantic import Field
 from ._base import ToolArgs, ToolContext, handle_device_errors
 
 
-MAX_QUERY = 400  # Tavily's query limit, and ample for a spoken question
 INSTRUCTIONS = (
     "Use 'search_web' before answering questions about current or changing facts, such as news, forecasts, "
     "scores, or prices. Before searching, say a few words such as "
@@ -28,18 +27,16 @@ def make_search_web(ctx: ToolContext) -> BaseTool:
         """Look up current public facts and return a sourced answer."""
         if not ctx.search:
             return {"error": "Web search is unavailable."}
-        cleaned = query.strip()
-        if not cleaned or len(query) > MAX_QUERY:
-            return {"error": "Provide a short, specific search question."}
+        
         faces = ctx.faces
 
         # show a doubtful face while the lookup runs.
         await ctx.device.send("llm", emotion="doubtful")
 
         try:
-            result = await ctx.search(cleaned)
+            result = await ctx.search(query.strip())
             return result if "error" in result else {**result, "message": SUCCESS_MESSAGE}
-
+        
         finally:  # flagged only now, so words said before the lookup still play with the face up
             if ctx.faces == faces:  # a face picked in the same reply, so while it ran, stays up
                 ctx.looked_up = True
