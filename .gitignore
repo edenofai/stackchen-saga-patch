@@ -19,6 +19,7 @@ AGENTS.md
 docs/**/*.md
 .claude/
 .ruff_cache/
+.vscode/
 
 # macOS
 .DS_Store
