@@ -8,12 +8,12 @@ from functools import partial
 
 from aiohttp import ClientSession, ClientTimeout, WSMsgType
 
+from ..audio import RATE
+from ..battery import correct_reading, replace_battery_tag
+from ..settings import settings
+from ..status import row
+from ..tools import Toolbox
 from . import search
-from .audio import RATE
-from .battery import correct_reading, replace_battery_tag
-from .settings import settings
-from .status import row
-from .tools import Toolbox
 
 
 URL = "wss://api.openai.com/v1/realtime"

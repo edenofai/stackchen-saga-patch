@@ -123,7 +123,7 @@ On hardware, we verified the flashed image by reading it back. StackChan negotia
 
 ## Behind the story
 
-The bridge handles XiaoZhi connections, and both backends share the same device tools. [Bridge](src/stackchan/server.py) · [Local](src/stackchan/local.py) · [Realtime](src/stackchan/realtime.py) · [Device tools](src/stackchan/tools.py) · [Console](src/stackchan/admin/)
+The bridge handles XiaoZhi connections, and both backends share the same device tools. [Bridge](src/stackchan/server.py) · [Local](src/stackchan/local.py) · [Realtime](src/stackchan/realtime/) · [Device tools](src/stackchan/tools.py) · [Console](src/stackchan/admin/)
 
 Run the bridge tests on an Apple Silicon Mac without a robot, models, or API credits.
 
