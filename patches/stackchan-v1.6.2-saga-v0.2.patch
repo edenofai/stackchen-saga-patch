@@ -277,7 +277,7 @@ index 4cd349735553c11a2404de45cfe7faaf3903a367..7dd84b26dcd4724813a0c583c28cc5a1
  
  bool StackChanCamera::StreamCaptures()
 diff --git a/firmware/main/hal/board/stackchan_display.cc b/firmware/main/hal/board/stackchan_display.cc
-index b43b89394ba55cb527c3da0db63e277f58ae2aa1..fcd0d6034302ca2faf9bf3f145928f673225b2bd 100644
+index b43b89394ba55cb527c3da0db63e277f58ae2aa1..2d6b1a00de1c3a22682749984b3c45e15ba76021 100644
 --- a/firmware/main/hal/board/stackchan_display.cc
 +++ b/firmware/main/hal/board/stackchan_display.cc
 @@ -4,6 +4,8 @@
@@ -484,10 +484,10 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..fcd0d6034302ca2faf9bf3f145928f67
 +    } else if (speaking) {
          GetHAL().setRgbColor(0, 0, 0, 50);
          GetHAL().refreshRgb();
-     } else {
-         avatar.setSpeech(status);
-     }
- 
+-    } else {
+-        avatar.setSpeech(status);
+-    }
+-
 -    if (is_idle) {
 -        // Start idle motion
 -        ESP_LOGW(TAG, "Start idle motion");
@@ -516,8 +516,10 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..fcd0d6034302ca2faf9bf3f145928f67
 -        // }
 -
 -        _is_xiaozhi_idle = false;
--    }
--
+     }
++    // Status labels stay off the speech bubble: errors reach it through Alert() with their own
++    // message, and a bare "Connecting..." flashed there on every wake.
+ 
 -    // Clear sleep state
 -    if (is_sleeping_) {
 -        avatar.setSpeech("");

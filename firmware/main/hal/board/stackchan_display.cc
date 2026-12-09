@@ -537,9 +537,9 @@ void StackChanAvatarDisplay::SetStatus(const char* status)
     } else if (speaking) {
         GetHAL().setRgbColor(0, 0, 0, 50);
         GetHAL().refreshRgb();
-    } else {
-        avatar.setSpeech(status);
     }
+    // Status labels stay off the speech bubble: errors reach it through Alert() with their own
+    // message, and a bare "Connecting..." flashed there on every wake.
 
     SetIdleModifiers(is_idle);
     _is_xiaozhi_idle = is_idle;
