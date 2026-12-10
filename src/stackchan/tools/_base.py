@@ -53,8 +53,7 @@ class ToolContext:
 class ToolEntry:
     """Static registry entry linking a tool factory to its Admin toggle, hardware requirement, and guidance."""
 
-    name: str
-    setting: str  # field name on settings.Tools (e.g. "gestures" covers both nod and shake_head)
+    setting: str  # field name on settings.Tools
     factory: Callable[[ToolContext], BaseTool]
     device_tool: str | None = None
     needs_search: bool = False

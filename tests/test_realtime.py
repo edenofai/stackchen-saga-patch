@@ -158,8 +158,9 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(config["audio"]["input"]["format"]["rate"], 24000)
             self.assertFalse(config["audio"]["input"]["turn_detection"]["create_response"])
             self.assertEqual(config["audio"]["output"]["voice"], "marin")
-            self.assertIn("search_web", [t["name"] for t in config["tools"]])
-            # Realtime speaks natively, so it gets the system prompt without the speech synthesizer rule.
+            initial = {t["name"]: t["parameters"] for t in config["tools"]}
+            self.assertEqual(list(initial), ["express", "end_conversation", "search_web"])
+            self.assertEqual(initial["express"]["properties"]["gesture"]["const"], "none")
             self.assertEqual(config["instructions"], "\n\n".join([
                 self.prompts["personality"], SEARCH_INSTRUCTIONS, CAMERA_INSTRUCTIONS, GOODBYE_INSTRUCTIONS]))
 
@@ -175,19 +176,19 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             await answer("initialize", {"protocolVersion": "2024-11-05"})
             await answer("tools/list", {"tools": [{"name": tool} for tool in NATIVE_GESTURES.values()], "nextCursor": "2"})
             self.assertEqual(await answer("tools/list", {"tools": [{"name": HEAD}]}), {"cursor": "2"})
-            self.assertEqual([t["name"] for t in (await self.events.get())["session"]["tools"]],
-                             ["show_emotion", "end_conversation", "search_web", "look", "nod", "shake_head"])
+            refreshed = {t["name"]: t["parameters"] for t in (await self.events.get())["session"]["tools"]}
+            self.assertEqual(list(refreshed), ["express", "end_conversation", "search_web", "turn_head"])
+            self.assertEqual(refreshed["express"]["properties"]["gesture"]["enum"], ["none", "nod", "shake_head"])
             await device.send_json({"type": "listen", "state": "start", "mode": "auto"})
             mic = opus.Encoder(16000, 1, "voip").encode(bytes(1920), 960)
             await device.send_bytes(struct.pack("!BBH", 0, 0, len(mic)) + mic)
             recorded = await self.events.get()
             self.assertEqual(recorded["type"], "input_audio_buffer.append")
-            # One 60 ms microphone packet, decoded at Realtime's 24 kHz.
             self.assertEqual(len(base64.b64decode(recorded["audio"])), RATE * 60 // 1000 * 2)
 
-            calls = [("look", {"yaw": -20, "pitch": 10}),
-                     ("show_emotion", {"emotion": "happy"}),
-                     ("look", {"yaw": 0, "pitch": 99}),
+            calls = [("turn_head", {"yaw": -20, "pitch": 10}),
+                     ("express", {"emotion": "happy", "gesture": "none"}),
+                     ("turn_head", {"yaw": 0, "pitch": 99}),
                      ("search_web", {"query": "weather forecast for Shanghai today"}),
                      ("search_web", {"query": "fail"})]
             await api.send_json({"type": "input_audio_buffer.committed"})
@@ -214,7 +215,6 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(result["answer"], "Rain expected.")
                     self.assertEqual(result["sources"][0]["title"], "Example forecast")
             self.assertEqual(await self.events.get(), first_reply)
-            # Each lookup puts up a doubtful face, and the answer's first audio clears it.
             self.assertEqual([(await device.receive_json())["emotion"] for _ in range(2)], ["doubtful"] * 2)
 
             await api.send_json({"type": "response.created", "response": {"id": "r2"}})

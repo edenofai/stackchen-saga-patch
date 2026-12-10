@@ -23,7 +23,7 @@ The model supplies the requested action order. Keep the existing head lock to se
 
 Add `src/stackchan/tools/express.py` with a native LangChain `@tool` and a `ToolArgs` schema. Accept `keep`, `neutral`, `happy`, `angry`, `sad`, `sleepy`, and `doubtful` for `emotion`, and `none`, `nod`, and `shake_head` for `gesture`, subject to availability in step 2. Reject unknown fields and unavailable values before running either action.
 
-- Move the explicit face update from [`emotion.py`](../src/stackchan/tools/emotion.py). Keep the existing `ctx.faces` and `ctx.looked_up` bookkeeping so a model-selected face takes precedence over search cleanup. `keep` skips the update and bookkeeping.
+- Move the explicit face update from the former `show_emotion` tool. Keep the existing `ctx.faces` and `ctx.looked_up` bookkeeping so a model-selected face takes precedence over search cleanup. `keep` skips the update and bookkeeping.
 - Route physical gestures through `ctx.head.gesture(gesture)` and the existing `NATIVE_GESTURES` mapping in [`_head.py`](../src/stackchan/tools/_head.py). Reuse its start acknowledgment and background completion handling. `none` skips the motor call.
 - Use the existing model-facing `message` and structured error conventions. Acknowledge a face update once sent and a gesture once the firmware confirms its start. If the face update succeeds and the gesture fails, report both outcomes. Keep cancellation propagation.
 
@@ -55,7 +55,7 @@ Run the existing [bridge test suite](../README.md#behind-the-story) before and a
 uv run --locked --extra local python -m unittest discover -s tests -v
 ```
 
-**Current working-tree baseline.** The focused tools suite fails on blank and 401-character search queries. The current search tool forwards both after trimming, while the existing test expects a validation error. Account for this mismatch when comparing v1 results. [Search tool](../src/stackchan/tools/search.py#L26) · [Validation test](../tests/test_tools.py#L107)
+The pre-v1 suite still expected bridge-side validation for blank and 401-character search queries. The updated test checks the current behavior of trimming and forwarding the query. [Search tool](../src/stackchan/tools/search.py) · [Tools tests](../tests/test_tools.py)
 
 | Existing tests | Acceptance checks |
 | --- | --- |

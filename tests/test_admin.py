@@ -151,7 +151,7 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(local["system"].endswith(self.prompts["system/spoken"]))
         self.assertIn(SEARCH_INSTRUCTIONS, local["system"])
         self.assertEqual([tool["name"] for tool in local["tools"]],
-                         ["show_emotion", "end_conversation", "search_web", "look", "nod", "shake_head", "take_photo"])
+                         ["express", "end_conversation", "search_web", "turn_head", "take_photo"])
         _, local_quiet, _ = await self.api("GET", "/admin/api/preview?backend=local&search=0")
         self.assertNotIn(SEARCH_INSTRUCTIONS, local_quiet["system"])
         self.assertNotIn("search_web", [tool["name"] for tool in local_quiet["tools"]])
@@ -223,14 +223,25 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.running.tools.gestures)
         self.assertFalse(self.running.tools.take_photo)
 
-        _, after, _ = await self.api("GET", path)
+        _, after, tag = await self.api("GET", path)
         self.assertFalse(after["restart_needed"])
 
         status, preview, _ = await self.api("GET", "/admin/api/preview?backend=local")
         self.assertEqual(status, 200)
         self.assertEqual([tool["name"] for tool in preview["tools"]],
-                         ["show_emotion", "end_conversation", "search_web", "look"])
+                         ["express", "end_conversation", "search_web", "turn_head"])
+        expression = preview["tools"][0]["parameters"]["properties"]
+        self.assertEqual(expression["gesture"]["const"], "none")
+        self.assertIn("happy", expression["emotion"]["enum"])
         self.assertNotIn(CAMERA_INSTRUCTIONS, preview["system"])
+
+        after["data"]["tools"].update(gestures=True, show_emotion=False, look=False)
+        self.assertEqual((await self.api("PUT", path, {"data": after["data"]}, tag))[0], 200)
+        _, preview, _ = await self.api("GET", "/admin/api/preview?backend=realtime")
+        self.assertEqual([tool["name"] for tool in preview["tools"]], ["express", "end_conversation", "search_web"])
+        expression = preview["tools"][0]["parameters"]["properties"]
+        self.assertEqual(expression["emotion"]["const"], "keep")
+        self.assertEqual(expression["gesture"]["enum"], ["none", "nod", "shake_head"])
 
     async def test_web_search_setting_requires_tavily_key(self):
         path = "/admin/api/settings"

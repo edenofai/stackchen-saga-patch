@@ -13,29 +13,26 @@ from ._base import ToolContext, ToolEntry, format_validation_error, tool_schema
 from ._head import HEAD, NATIVE_GESTURES, HeadController
 from .camera import INSTRUCTIONS as CAMERA_INSTRUCTIONS, make_take_photo
 from .conversation import INSTRUCTIONS as GOODBYE_INSTRUCTIONS, make_end_conversation
-from .emotion import make_show_emotion
-from .head import make_look, make_nod, make_shake_head
+from .express import make_express
+from .head import make_turn_head
 from .search import INSTRUCTIONS as SEARCH_INSTRUCTIONS, make_search_web
 
 
-# Explicit registry (no folder auto-discovery): Admin's Tools settings and device capabilities select from this list.
+# Tools with fixed schemas. The expression schema depends on both settings and firmware capabilities.
 REGISTRY: tuple[ToolEntry, ...] = (
-    ToolEntry("show_emotion", "show_emotion", make_show_emotion),
-    ToolEntry("end_conversation", "end_conversation", make_end_conversation,
+    ToolEntry("end_conversation", make_end_conversation,
               instructions=GOODBYE_INSTRUCTIONS, prompt_order=30),
-    ToolEntry("search_web", "search_web", make_search_web,
+    ToolEntry("search_web", make_search_web,
               needs_search=True, instructions=SEARCH_INSTRUCTIONS, prompt_order=10),
-    ToolEntry("look", "look", make_look, device_tool=HEAD),
-    ToolEntry("nod", "gestures", make_nod, device_tool=NATIVE_GESTURES["nod"]),
-    ToolEntry("shake_head", "gestures", make_shake_head, device_tool=NATIVE_GESTURES["shake_head"]),
-    ToolEntry("take_photo", "take_photo", make_take_photo,
+    ToolEntry("look", make_turn_head, device_tool=HEAD),
+    ToolEntry("take_photo", make_take_photo,
               device_tool=CAMERA, instructions=CAMERA_INSTRUCTIONS, prompt_order=20),
 )
 
 # What a fully equipped robot reports; the Admin preview has no connected robot to ask.
 ALL_DEVICE_TOOLS: frozenset[str] = frozenset(
     entry.device_tool for entry in REGISTRY if entry.device_tool is not None
-)
+).union(NATIVE_GESTURES.values())
 
 
 def _is_enabled(entry: ToolEntry, enabled: Tools) -> bool:
@@ -63,15 +60,24 @@ def system_prompt(prompts: Any, search: bool, spoken: bool = False, enabled: Too
     return "\n\n".join([prompts["personality"], *guides, *([prompts["system/spoken"]] if spoken else [])])
 
 
+def _bind_tools(
+    ctx: ToolContext, *, search: bool, device_tools: Collection[str], enabled: Tools,
+) -> list[BaseTool]:
+    expression = make_express(ctx, device_tools=device_tools, enabled=enabled)
+    tools = [expression] if expression is not None else []
+    tools.extend(
+        entry.factory(ctx)
+        for entry in REGISTRY
+        if _is_active(entry, search=search, device_tools=device_tools, enabled=enabled)
+    )
+    return tools
+
+
 def tool_specs(*, search: bool, device_tools: Collection[str], enabled: Tools) -> list[dict]:
     """OpenAI function schemas for the tools a robot reporting device_tools would be offered, without a session."""
     # Factories only read ctx when their tool is invoked, so schema export needs no live device.
     no_ctx: Any = None
-    return [
-        tool_schema(entry.factory(no_ctx))
-        for entry in REGISTRY
-        if _is_active(entry, search=search, device_tools=device_tools, enabled=enabled)
-    ]
+    return [tool_schema(t) for t in _bind_tools(no_ctx, search=search, device_tools=device_tools, enabled=enabled)]
 
 
 class Toolbox:
@@ -87,7 +93,6 @@ class Toolbox:
         self.ctx = ToolContext(device, search)
         self.prompts = prompts
         self.enabled = enabled or Tools()
-        self._tools = {entry.name: entry.factory(self.ctx) for entry in REGISTRY}
 
     def begin_turn(self) -> None:
         self.ctx.begin_turn()
@@ -100,12 +105,8 @@ class Toolbox:
 
     def langchain_tools(self) -> list[BaseTool]:
         """Active LangChain tools for this session: enabled in settings and supported by the connected robot."""
-        return [
-            self._tools[entry.name]
-            for entry in REGISTRY
-            if _is_active(entry, search=self.ctx.search is not None,
-                          device_tools=self.ctx.device.tools, enabled=self.enabled)
-        ]
+        return _bind_tools(self.ctx, search=self.ctx.search is not None,
+                           device_tools=self.ctx.device.tools, enabled=self.enabled)
 
     def specs(self) -> list[dict]:
         return [tool_schema(t) for t in self.langchain_tools()]

@@ -56,8 +56,8 @@ def sse(*deltas, finish="stop"):
     return chunks
 
 
-def call(name, arguments, index=0):
-    return {"tool_calls": [{"index": index, "id": f"call-{name}", "type": "function",
+def call(name, arguments, index=0, *, call_id=None):
+    return {"tool_calls": [{"index": index, "id": call_id or f"call-{name}", "type": "function",
                             "function": {"name": name, "arguments": json.dumps(arguments)}}]}
 
 
@@ -251,8 +251,8 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
         async with asyncio.timeout(10):
             device, _ = await self.connect([HEAD], robot_timezone="CST-8")
             self.replies = [
-                sse({"role": "assistant", "content": "Hi there!"}, call("show_emotion", {"emotion": "happy"}),
-                    call("look", {"yaw": -20, "pitch": 10}, index=1), finish="tool_calls"),
+                sse({"role": "assistant", "content": "Hi there!"}, call("express", {"emotion": "happy", "gesture": "none"}),
+                    call("turn_head", {"yaw": -20, "pitch": 10}, index=1), finish="tool_calls"),
                 sse({"content": "I looked "}, {"content": "**left**."}),
             ]
             await self.say(device, "Hello! Look left.")
@@ -269,7 +269,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(first["model"], "test-model")  # from the model setting
             self.assertEqual(first["reasoning_effort"], "low")  # from the reasoning setting
             self.assertEqual([t["function"]["name"] for t in first["tools"]],
-                             ["show_emotion", "end_conversation", "search_web", "look"])
+                             ["express", "end_conversation", "search_web", "turn_head"])
             system = first["messages"][0]["content"]
             self.assertTrue(system.startswith("Test prompt\n\n"))
             self.assertIn(self.prompts["system/spoken"], system)
@@ -277,8 +277,8 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(second["messages"][0]["content"], system)
             results = [(m["role"], json.loads(m["content"])) for m in second["messages"][-2:]]
             self.assertEqual(results, [
-                ("tool", {"sent": "happy", "message": tools.emotion.SUCCESS_MESSAGE.format(emotion="happy")}),
-                ("tool", {"moved": True, "message": tools.head.LOOK_SUCCESS_MESSAGE.format(yaw=-20, pitch=10)}),
+                ("tool", {"sent": "happy", "message": tools.express.FACE_MESSAGE.format(emotion="happy")}),
+                ("tool", {"moved": True, "message": tools.head.TURN_HEAD_SUCCESS_MESSAGE.format(yaw=-20, pitch=10)}),
             ])
             await device.close()
 
@@ -330,21 +330,21 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
 
         async with asyncio.timeout(10):
             device, _ = await self.connect(list(NATIVE_GESTURES.values()))
-            self.replies = [sse(call("nod", {}), call("shake_head", {}, index=1), finish="tool_calls"),
+            self.replies = [sse(call("express", {"emotion": "keep", "gesture": "nod"}, call_id="call-nod"),
+                                call("express", {"emotion": "keep", "gesture": "shake_head"}, index=1,
+                                     call_id="call-shake_head"), finish="tool_calls"),
                             sse({"content": "Done."})]
             await self.say(device, "Nod, then shake your head.")
             with mock.patch.object(tools.HeadController, "GESTURE_POLL", 0.01):
                 await self.reply(device, robot)
-            names = [tool["function"]["name"] for tool in self.requests[0]["tools"]]
-            self.assertIn("nod", names)
-            self.assertIn("shake_head", names)
-            # Movements take turns in the order asked, so the shake starts only once the nod is done.
+            expression = next(t["function"] for t in self.requests[0]["tools"] if t["function"]["name"] == "express")
+            self.assertEqual(expression["parameters"]["properties"]["gesture"]["enum"], ["none", "nod", "shake_head"])
             self.assertEqual([name for name, _ in itertools.groupby(rpc["name"] for rpc in self.rpcs)],
                              [NATIVE_GESTURES["nod"], NATIVE_GESTURES["shake_head"]])
             results = [m for m in self.requests[1]["messages"] if m["role"] == "tool"]
             self.assertEqual([(m["tool_call_id"], json.loads(m["content"])) for m in results], [
-                ("call-nod", {"success": True, "message": tools.head.NOD_SUCCESS_MESSAGE}),
-                ("call-shake_head", {"success": True, "message": tools.head.SHAKE_HEAD_SUCCESS_MESSAGE}),
+                ("call-nod", {"success": True, "message": tools.express.GESTURE_MESSAGES["nod"]}),
+                ("call-shake_head", {"success": True, "message": tools.express.GESTURE_MESSAGES["shake_head"]}),
             ])
             await device.close()
 
@@ -353,7 +353,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             name = "self.robot.nod"
             self.enterContext(mock.patch("stackchan.tools._head.secrets.randbelow", side_effect=[321, 654]))
             device, _ = await self.connect([name])
-            self.replies = [sse(call("nod", {}), finish="tool_calls")]
+            self.replies = [sse(call("express", {"emotion": "keep", "gesture": "nod"}), finish="tool_calls")]
             await self.say(device, "Nod.")
             self.assertEqual((await device.receive_json())["type"], "stt")
             self.assertEqual((await device.receive_json())["state"], "start")
@@ -368,7 +368,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             # A subsequent turn can run even if the interrupted requests reply late.
             for rpc in (start, cancel):
                 await device.send_json({"type": "mcp", "payload": {"id": rpc["id"], "result": {}}})
-            self.replies = [sse(call("nod", {}), finish="tool_calls"), sse({"content": "Done."})]
+            self.replies = [sse(call("express", {"emotion": "keep", "gesture": "nod"}), finish="tool_calls"), sse({"content": "Done."})]
             await self.say(device, "Nod again.")
             async def robot(rpc):
                 args = rpc["params"]["arguments"]
@@ -388,7 +388,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
     async def test_interrupted_tool_call_is_closed_in_memory(self):
         async with asyncio.timeout(10):
             device, _ = await self.connect([HEAD])
-            self.replies = [sse({"role": "assistant"}, call("look", {"yaw": 30, "pitch": 40}), finish="tool_calls")]
+            self.replies = [sse({"role": "assistant"}, call("turn_head", {"yaw": 30, "pitch": 40}), finish="tool_calls")]
             await self.say(device, "Look right.")
             self.assertEqual((await device.receive_json())["type"], "stt")
             self.assertEqual((await device.receive_json())["state"], "start")
@@ -400,7 +400,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             await self.say(device, "Never mind.")
             await self.reply(device)
             messages = self.requests[1]["messages"]
-            self.assertEqual(messages[-3]["tool_calls"][0]["function"]["name"], "look")
+            self.assertEqual(messages[-3]["tool_calls"][0]["function"]["name"], "turn_head")
             self.assertEqual((messages[-2]["role"], messages[-2]["content"]), ("tool", "Interrupted by the user."))
             self.assertEqual(messages[-1], {"role": "user", "content": "Never mind."})
             await device.close()
@@ -408,7 +408,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
     async def test_abort_mid_batch_keeps_finished_results(self):
         async with asyncio.timeout(10):
             device, _ = await self.connect([HEAD, CAMERA])
-            self.replies = [sse({"role": "assistant"}, call("look", {"yaw": 30, "pitch": 40}),
+            self.replies = [sse({"role": "assistant"}, call("turn_head", {"yaw": 30, "pitch": 40}),
                                 call("take_photo", {}, index=1), finish="tool_calls")]
             await self.say(device, "Look right. What do you see?")
             self.assertEqual((await device.receive_json())["type"], "stt")
@@ -423,11 +423,11 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             await self.say(device, "Never mind.")
             await self.reply(device)
             messages = self.requests[1]["messages"]
-            self.assertEqual([c["id"] for c in messages[-4]["tool_calls"]], ["call-look", "call-take_photo"])
+            self.assertEqual([c["id"] for c in messages[-4]["tool_calls"]], ["call-turn_head", "call-take_photo"])
             look_result, photo_result = messages[-3:-1]
-            self.assertEqual(look_result["tool_call_id"], "call-look")
+            self.assertEqual(look_result["tool_call_id"], "call-turn_head")
             self.assertEqual(json.loads(look_result["content"]), {
-                "moved": True, "message": tools.head.LOOK_SUCCESS_MESSAGE.format(yaw=30, pitch=40),
+                "moved": True, "message": tools.head.TURN_HEAD_SUCCESS_MESSAGE.format(yaw=30, pitch=40),
             })
             self.assertEqual((photo_result["tool_call_id"], photo_result["content"]),
                              ("call-take_photo", "Interrupted by the user."))
@@ -450,7 +450,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(upload.status, 200)
                 return {"content": [{"type": "text", "text": "ok"}]}
 
-            self.replies = [sse({"role": "assistant"}, call("look", {"yaw": 60, "pitch": 30}),
+            self.replies = [sse({"role": "assistant"}, call("turn_head", {"yaw": 60, "pitch": 30}),
                                 call("take_photo", {}, index=1), finish="tool_calls"),
                             sse({"content": "A tiny test photo."})]
             await self.say(device, "Look left. What am I holding?")
@@ -507,14 +507,14 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
 
             # A face the model picks after the lookup stays up.
             self.replies = [sse({"role": "assistant"}, lookup, finish="tool_calls"),
-                            sse({"role": "assistant"}, call("show_emotion", {"emotion": "sad"}), finish="tool_calls"),
+                            sse({"role": "assistant"}, call("express", {"emotion": "sad", "gesture": "none"}), finish="tool_calls"),
                             sse({"content": "Rain all week."})]
             await self.say(device, "And tomorrow?")
             events, _ = await self.reply(device)
             self.assertEqual(events[2:], [("llm", "doubtful"), ("llm", "sad"), ("tts", "stop")])
 
             # So does one picked alongside the lookup, though the lookup finishes after it.
-            self.replies = [sse({"role": "assistant"}, lookup, call("show_emotion", {"emotion": "happy"}, index=1),
+            self.replies = [sse({"role": "assistant"}, lookup, call("express", {"emotion": "happy", "gesture": "none"}, index=1),
                                 finish="tool_calls"),
                             sse({"content": "Sunny on Sunday."})]
             await self.say(device, "And the weekend?")
@@ -531,7 +531,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             await device.close()
             # Edited by hand, as on the admin page: the next connection reads the new text.
             self.prompts.file("personality").write_text("You are a pirate robot.\n", encoding="utf-8")
-            old_tool_prompt = self.prompts.folder / "tools" / "show_emotion.md"
+            old_tool_prompt = self.prompts.folder / "tools" / "express.md"
             old_tool_prompt.parent.mkdir(exist_ok=True)
             old_tool_prompt.write_text("Make a face.\n", encoding="utf-8")
             device, _ = await self.connect([])
@@ -541,7 +541,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             first, second = self.requests
             self.assertTrue(first["messages"][0]["content"].startswith("Test prompt"))
             self.assertTrue(second["messages"][0]["content"].startswith("You are a pirate robot.\n\n"))
-            self.assertEqual(second["tools"][0]["function"]["description"], "Change the expression on your screen.")
+            self.assertEqual(second["tools"], first["tools"])
             await device.close()
 
     async def test_quiet_session_ends(self):
@@ -666,7 +666,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
         async with asyncio.timeout(10):
             device, _ = await self.connect([HEAD])
             self.replies = [
-                sse({"role": "assistant", "content": "Hi there!"}, call("show_emotion", {"emotion": "happy"}),
+                sse({"role": "assistant", "content": "Hi there!"}, call("express", {"emotion": "happy", "gesture": "none"}),
                     finish="tool_calls"),
                 sse({"content": "I smiled "}, {"content": "at you."}),
             ]

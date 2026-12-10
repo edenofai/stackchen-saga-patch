@@ -70,8 +70,8 @@ uv run --locked --env-file .env stackchan
 | --- | --- |
 | “Hi, StackChan.” | StackChan wakes up and greets you back, then listens. Tapping the screen wakes it without a greeting, ready for your question. |
 | “Smile, look left, and say hello.” | StackChan changes expression, turns its head, and speaks. |
-| “Nod.” | `nod` tilts the head 8° and back twice. StackChan keeps talking while it moves. |
-| “Shake your head.” | `shake_head` turns the head up to 8° to each side twice, then returns to its starting angle. |
+| “Nod.” | StackChan tilts its head 8° and back twice and can keep talking while it moves. |
+| “Shake your head.” | StackChan turns its head up to 8° to each side twice, then returns to its starting angle. |
 | “What am I holding?” | StackChan takes one photo for the active model. The bridge handles the JPEG in memory. |
 | “What’s the weather in New York?” | StackChan looks it up on the web and names a source. |
 | “Good night, StackChan.” | StackChan says goodbye, turns to face forward, and closes the session. It faces forward again when it falls asleep. Two minutes of silence also ends the session. |

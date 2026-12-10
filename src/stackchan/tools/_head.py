@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import secrets
+from collections.abc import Awaitable, Callable
 
 
 HEAD = "self.robot.set_head_angles"
@@ -28,10 +29,12 @@ class HeadController:
     async def look(self, yaw: int, pitch: int) -> dict:
         return await self._move("look", yaw=yaw, pitch=pitch)
 
-    async def gesture(self, name: str) -> dict:
-        return await self._move(name)
+    async def gesture(self, name: str, *, before_start: Callable[[], Awaitable[None]] | None = None) -> dict:
+        return await self._move(name, before_start=before_start)
 
-    async def _move(self, name: str, **angles: int) -> dict:
+    async def _move(
+        self, name: str, *, before_start: Callable[[], Awaitable[None]] | None = None, **angles: int,
+    ) -> dict:
         """Look or start a gesture once the movements asked for before it have finished and settled."""
         await self.lock.acquire()
         watching = False  # a started gesture keeps the head until it ends
@@ -41,6 +44,9 @@ class HeadController:
             if settling > 0:
                 await asyncio.sleep(settling)
             if name != "look":
+                # Reserve the head before sending the paired face so later actions cannot overtake this gesture.
+                if before_start is not None:
+                    await before_start()
                 result, watching = await self._start_gesture(NATIVE_GESTURES[name])
                 return result
             try:
