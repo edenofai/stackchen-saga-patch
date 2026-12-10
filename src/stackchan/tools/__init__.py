@@ -11,22 +11,19 @@ from ..camera import CAMERA
 from ..settings import Tools
 from ._base import ToolContext, ToolEntry, format_validation_error, tool_schema
 from ._head import HEAD, NATIVE_GESTURES, HeadController
-from .camera import INSTRUCTIONS as CAMERA_INSTRUCTIONS, make_take_photo
-from .conversation import INSTRUCTIONS as GOODBYE_INSTRUCTIONS, make_end_conversation
+from .camera import make_take_photo
+from .conversation import make_end_conversation
 from .express import make_express
 from .head import make_turn_head
-from .search import INSTRUCTIONS as SEARCH_INSTRUCTIONS, make_search_web
+from .search import make_search_web
 
 
 # Tools with fixed schemas. The expression schema depends on both settings and firmware capabilities.
 REGISTRY: tuple[ToolEntry, ...] = (
-    ToolEntry("end_conversation", make_end_conversation,
-              instructions=GOODBYE_INSTRUCTIONS, prompt_order=30),
-    ToolEntry("search_web", make_search_web,
-              needs_search=True, instructions=SEARCH_INSTRUCTIONS, prompt_order=10),
+    ToolEntry("end_conversation", make_end_conversation),
+    ToolEntry("search_web", make_search_web, needs_search=True),
     ToolEntry("look", make_turn_head, device_tool=HEAD),
-    ToolEntry("take_photo", make_take_photo,
-              device_tool=CAMERA, instructions=CAMERA_INSTRUCTIONS, prompt_order=20),
+    ToolEntry("take_photo", make_take_photo, device_tool=CAMERA),
 )
 
 # What a fully equipped robot reports; the Admin preview has no connected robot to ask.
@@ -35,12 +32,8 @@ ALL_DEVICE_TOOLS: frozenset[str] = frozenset(
 ).union(NATIVE_GESTURES.values())
 
 
-def _is_enabled(entry: ToolEntry, enabled: Tools) -> bool:
-    return bool(getattr(enabled, entry.setting))
-
-
 def _is_active(entry: ToolEntry, *, search: bool, device_tools: Collection[str], enabled: Tools) -> bool:
-    if not _is_enabled(entry, enabled):
+    if not getattr(enabled, entry.setting):
         return False
     if entry.needs_search and not search:
         return False
@@ -49,15 +42,12 @@ def _is_active(entry: ToolEntry, *, search: bool, device_tools: Collection[str],
     return True
 
 
-def system_prompt(prompts: Any, search: bool, spoken: bool = False, enabled: Tools | None = None) -> str:
-    """The personality, then guidance for enabled tools; spoken adds the plain-speech rule a synthesizer needs."""
-    active_settings = enabled or Tools()
-    guides = [
-        entry.instructions
-        for entry in sorted(REGISTRY, key=lambda e: e.prompt_order)
-        if entry.instructions and _is_enabled(entry, active_settings) and (not entry.needs_search or search)
-    ]
-    return "\n\n".join([prompts["personality"], *guides, *([prompts["system/spoken"]] if spoken else [])])
+def system_prompt(prompts: Any, *, spoken: bool = False) -> str:
+    """The personality, with the plain-speech rule when a synthesizer reads the reply."""
+    personality = prompts["personality"]
+    if spoken:
+        return f"{personality}\n\n{prompts['system/spoken']}"
+    return personality
 
 
 def _bind_tools(
@@ -101,7 +91,7 @@ class Toolbox:
         await self.ctx.speaking()
 
     def instructions(self, spoken: bool = False) -> str:
-        return system_prompt(self.prompts, self.ctx.search is not None, spoken=spoken, enabled=self.enabled)
+        return system_prompt(self.prompts, spoken=spoken)
 
     def langchain_tools(self) -> list[BaseTool]:
         """Active LangChain tools for this session: enabled in settings and supported by the connected robot."""
@@ -142,13 +132,10 @@ class Toolbox:
 
 __all__ = [
     "ALL_DEVICE_TOOLS",
-    "CAMERA_INSTRUCTIONS",
-    "GOODBYE_INSTRUCTIONS",
     "HEAD",
     "HeadController",
     "NATIVE_GESTURES",
     "REGISTRY",
-    "SEARCH_INSTRUCTIONS",
     "Toolbox",
     "system_prompt",
     "tool_specs",

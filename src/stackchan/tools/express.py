@@ -13,7 +13,10 @@ from ._head import NATIVE_GESTURES
 
 EMOTIONS = ("keep", "neutral", "happy", "angry", "sad", "sleepy", "doubtful")
 FACE_MESSAGE = "Your expression is now {emotion}."
-GESTURE_MESSAGES = {"nod": "You started nodding.", "shake_head": "You started shaking your head."}
+GESTURE_MESSAGES = {
+    "nod": "You started nodding.", 
+    "shake_head": "You started shaking your head."
+}
 
 
 def make_express(ctx: ToolContext, *, device_tools: Collection[str], enabled: Tools) -> BaseTool | None:
@@ -30,8 +33,8 @@ def make_express(ctx: ToolContext, *, device_tools: Collection[str], enabled: To
         __base__=ToolArgs,
         emotion=(Literal[emotions], Field(description="Use keep to leave the face as it is.")),
         gesture=(Literal[gestures], Field(description=(
-            "Use none for no movement. When available, use nod for agreement or confirmation "
-            "and shake_head for disagreement or refusal."
+            "Use none for no movement. When available, use nod for agreement, acknowledgement or confirmation, "
+            "and shake_head for disagreement, refusal or disabelef."
         ))),
     )
 

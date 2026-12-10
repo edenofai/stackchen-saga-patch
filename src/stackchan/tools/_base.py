@@ -51,14 +51,12 @@ class ToolContext:
 
 @dataclass(frozen=True)
 class ToolEntry:
-    """Static registry entry linking a tool factory to its Admin toggle, hardware requirement, and guidance."""
+    """Static registry entry linking a tool factory to its setting and availability requirements."""
 
     setting: str  # field name on settings.Tools
     factory: Callable[[ToolContext], BaseTool]
     device_tool: str | None = None
     needs_search: bool = False
-    instructions: str | None = None
-    prompt_order: int = 100
 
 
 def handle_device_errors(fn: Callable[..., Awaitable[dict]]) -> Callable[..., Awaitable[dict]]:
@@ -72,7 +70,8 @@ def handle_device_errors(fn: Callable[..., Awaitable[dict]]) -> Callable[..., Aw
         try:
             return await fn(*args, **kwargs)
         except TimeoutError:
-            return {"error": "Device did not acknowledge the requested action in time"}
+            return {"error": "Your body did not acknowledge the requested action in time"}
+        
         except (KeyError, IndexError, ValueError, TypeError) as exc:
             logging.debug("Tool %s failed: %r", fn.__name__, exc)
             return {"error": str(exc)}
@@ -97,4 +96,5 @@ def tool_schema(t: BaseTool) -> dict:
     params.setdefault("properties", {})
     params["required"] = list(params.get("required", []))
     params["additionalProperties"] = False
+    
     return {"name": spec["name"], "description": spec["description"], "parameters": params}

@@ -107,7 +107,7 @@ class Admin:
         self.prompts.reload()
         return web.json_response({
             "backend": backend, "search": search,
-            "system": system_prompt(self.prompts, search, spoken=backend == "local", enabled=preview_tools),
+            "system": system_prompt(self.prompts, spoken=backend == "local"),
             "tools": tool_specs(search=search, device_tools=ALL_DEVICE_TOOLS, enabled=preview_tools),
         })
 

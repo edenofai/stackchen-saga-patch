@@ -16,7 +16,7 @@ from stackchan.device import Device
 from stackchan.server import make_app
 from stackchan.settings import SettingsFile, settings
 from stackchan.status import INFO, STATUS, Log, Robots, Terminal, announce, row
-from stackchan.tools import CAMERA_INSTRUCTIONS, HEAD, SEARCH_INSTRUCTIONS
+from stackchan.tools import HEAD
 from support import copy_settings, make_prompts
 
 
@@ -147,20 +147,20 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
             status, local, _ = await self.api("GET", "/admin/api/preview?backend=local")
         self.assertEqual(status, 200)
         self.assertTrue(local["search"])
-        self.assertTrue(local["system"].startswith("Test prompt\n\n"))
-        self.assertTrue(local["system"].endswith(self.prompts["system/spoken"]))
-        self.assertIn(SEARCH_INSTRUCTIONS, local["system"])
-        self.assertEqual([tool["name"] for tool in local["tools"]],
-                         ["express", "end_conversation", "search_web", "turn_head", "take_photo"])
+        self.assertEqual(local["system"], "\n\n".join([self.prompts["personality"], self.prompts["system/spoken"]]))
+        descriptions = {tool["name"]: tool["description"] for tool in local["tools"]}
+        self.assertEqual(list(descriptions), ["express", "end_conversation", "search_web", "turn_head", "take_photo"])
+        self.assertIn("name the source aloud", descriptions["search_web"])
+        self.assertIn("Use the returned image to answer", descriptions["take_photo"])
+        self.assertIn("good night", descriptions["end_conversation"])
         _, local_quiet, _ = await self.api("GET", "/admin/api/preview?backend=local&search=0")
-        self.assertNotIn(SEARCH_INSTRUCTIONS, local_quiet["system"])
+        self.assertEqual(local_quiet["system"], local["system"])
         self.assertNotIn("search_web", [tool["name"] for tool in local_quiet["tools"]])
 
         _, realtime, _ = await self.api("GET", "/admin/api/preview?backend=realtime")
         self.assertTrue(realtime["search"])
-        self.assertIn(SEARCH_INSTRUCTIONS, realtime["system"])
-        self.assertNotIn(self.prompts["system/spoken"], realtime["system"])
-        self.assertIn("search_web", [tool["name"] for tool in realtime["tools"]])
+        self.assertEqual(realtime["system"], self.prompts["personality"])
+        self.assertEqual(realtime["tools"], local["tools"])
         _, quiet, _ = await self.api("GET", "/admin/api/preview?backend=realtime&search=0")
         self.assertNotIn("search_web", [tool["name"] for tool in quiet["tools"]])
         self.assertEqual((await self.api("GET", "/admin/api/preview?backend=other"))[0], 400)
@@ -233,7 +233,6 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         expression = preview["tools"][0]["parameters"]["properties"]
         self.assertEqual(expression["gesture"]["const"], "none")
         self.assertIn("happy", expression["emotion"]["enum"])
-        self.assertNotIn(CAMERA_INSTRUCTIONS, preview["system"])
 
         after["data"]["tools"].update(gestures=True, show_emotion=False, look=False)
         self.assertEqual((await self.api("PUT", path, {"data": after["data"]}, tag))[0], 200)

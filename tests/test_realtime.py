@@ -18,7 +18,7 @@ from stackchan.device import Device
 from stackchan.realtime import Conversation, Realtime
 from stackchan.server import make_app
 from stackchan.settings import settings
-from stackchan.tools import CAMERA_INSTRUCTIONS, GOODBYE_INSTRUCTIONS, HEAD, NATIVE_GESTURES, SEARCH_INSTRUCTIONS
+from stackchan.tools import HEAD, NATIVE_GESTURES
 from support import make_prompts
 
 
@@ -158,11 +158,12 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(config["audio"]["input"]["format"]["rate"], 24000)
             self.assertFalse(config["audio"]["input"]["turn_detection"]["create_response"])
             self.assertEqual(config["audio"]["output"]["voice"], "marin")
-            initial = {t["name"]: t["parameters"] for t in config["tools"]}
+            initial = {t["name"]: t for t in config["tools"]}
             self.assertEqual(list(initial), ["express", "end_conversation", "search_web"])
-            self.assertEqual(initial["express"]["properties"]["gesture"]["const"], "none")
-            self.assertEqual(config["instructions"], "\n\n".join([
-                self.prompts["personality"], SEARCH_INSTRUCTIONS, CAMERA_INSTRUCTIONS, GOODBYE_INSTRUCTIONS]))
+            self.assertEqual(initial["express"]["parameters"]["properties"]["gesture"]["const"], "none")
+            self.assertEqual(config["instructions"], self.prompts["personality"])
+            self.assertIn("name the source aloud", initial["search_web"]["description"])
+            self.assertIn("good night", initial["end_conversation"]["description"])
 
             async def answer(method, result):
                 envelope = await device.receive_json()

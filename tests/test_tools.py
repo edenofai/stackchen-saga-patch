@@ -11,12 +11,9 @@ from stackchan.camera import CAMERA
 from stackchan.settings import Tools
 from stackchan.tools import (
     ALL_DEVICE_TOOLS,
-    CAMERA_INSTRUCTIONS,
-    GOODBYE_INSTRUCTIONS,
     HEAD,
     NATIVE_GESTURES,
     REGISTRY,
-    SEARCH_INSTRUCTIONS,
     Toolbox,
     camera,
     express,
@@ -116,18 +113,15 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
             "error": "Device did not acknowledge the requested action in time",
         })
 
-    async def test_disabled_tools_omit_instructions_and_reject_calls(self):
+    async def test_disabled_tools_are_omitted_and_reject_calls(self):
         enabled = Tools(search_web=False, take_photo=False, end_conversation=False)
         toolbox = Toolbox(self.device, self.prompts, self.search, enabled=enabled)
         names = [tool.name for tool in toolbox.langchain_tools()]
         self.assertEqual(names, ["express", "turn_head"])
 
         prompt = toolbox.instructions(spoken=True)
-        self.assertNotIn(SEARCH_INSTRUCTIONS, prompt)
-        self.assertNotIn(CAMERA_INSTRUCTIONS, prompt)
-        self.assertNotIn(GOODBYE_INSTRUCTIONS, prompt)
         self.assertEqual(prompt, "Test persona.\n\nSpeak plainly.")
-        self.assertEqual(system_prompt(self.prompts, search=True, spoken=False, enabled=enabled), "Test persona.")
+        self.assertEqual(system_prompt(self.prompts), "Test persona.")
 
         for name, args in (("search_web", '{"query":"hi"}'), ("take_photo", "{}"), ("end_conversation", "{}")):
             result, _ = await toolbox.call(name, args)
