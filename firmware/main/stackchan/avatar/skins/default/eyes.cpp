@@ -116,6 +116,7 @@ void DefaultEyes::setEmotion(const Emotion& emotion)
             apply_style(75, 0);
             break;
         case Emotion::Sleepy:
+        case Emotion::Tired:
             apply_style(35, -50);
             break;
         default:

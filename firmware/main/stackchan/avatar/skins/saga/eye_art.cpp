@@ -44,12 +44,13 @@ constexpr Contour kSad = {4, {
     {18, -11}, {18, 8}, {7, 15},
     {-5, 22}, {-20, 14}, {-17, 3},
 }};
-constexpr Contour kSleepy = {4, {
-    {-15.5, 8},
-    {-15.5, 5.8}, {-11, 5.7}, {-6, 5.6},
-    {2, 5.4}, {14.5, 2.5}, {15.5, 5.7},
-    {17, 10}, {9, 16}, {2, 16},
-    {-6, 16.5}, {-15.5, 13}, {-15.5, 8},
+// Heavy lids that droop toward the outer corner.
+constexpr Contour kTired = {4, {
+    {-17, 13},
+    {-13, 9.5}, {-6, 7.5}, {1, 7.2},
+    {8, 7}, {13, 7}, {16, 9.5},
+    {17.5, 12.5}, {10, 16.5}, {1, 16.5},
+    {-8, 16.5}, {-15, 16}, {-17, 13},
 }};
 constexpr Contour kCurious = {4, {
     {-16, 0},
@@ -80,12 +81,21 @@ constexpr Contour kSadGesture = {4, {
     {18, -11}, {18, 6}, {7, 11.5},
     {-5, 18}, {-20, 12}, {-17, 3},
 }};
-constexpr Contour kSleepyGesture = {4, {
-    {-17, 1},
-    {-17, -1}, {-11, 6}, {-4, 8},
-    {4, 11}, {12, 7}, {16, 3},
-    {17, 7}, {10, 13}, {2, 14},
-    {-7, 15}, {-15, 8}, {-17, 1},
+// Tired sinking: the upper lid comes down onto the lower one, which stays put.
+constexpr Contour kTiredShut = {4, {
+    {-17, 13},
+    {-13, 14}, {-6, 14.5}, {1, 14.2},
+    {8, 14}, {13, 13}, {16, 11.5},
+    {17.5, 12.5}, {10, 16.5}, {1, 16.5},
+    {-8, 16.5}, {-15, 16}, {-17, 13},
+}};
+// Asleep: a crescent that tapers evenly to both corners.
+constexpr Contour kShut = {4, {
+    {-17, 3},
+    {-13, 7}, {-7, 9.5}, {0, 9.5},
+    {7, 9.5}, {13, 7.5}, {16.5, 4},
+    {15, 10}, {9, 14.5}, {0, 14.5},
+    {-9, 14.5}, {-15, 10}, {-17, 3},
 }};
 
 // clang-format on
@@ -100,13 +110,31 @@ struct Look {
 const Look& LookFor(Emotion mood, bool left)
 {
     static constexpr Look looks[] = {
-        {kNeutral, kNeutral, 60, 99, 1.2f, 0, 8.7f, 10}, {kHappy, kHappyGesture, 55, 98, 1, -5, 7.2f, 5.8f},
-        {kAngry, kAngry, 52, 102, 4.5f, 1, 6.1f, 7.6f},  {kSad, kSadGesture, 59, 101, 2.8f, 6.4f, 9.3f, 10.2f},
-        {kSquint, kSquint, 60, 99, 0, 0, 6.8f, 6.9f},    {kSleepy, kSleepyGesture, 59, 101, 0, 9.2f, 7.4f, 5.4f},
+        {kNeutral, kNeutral, 60, 99, 1.2f, 0, 10, 11.6f}, {kHappy, kHappyGesture, 55, 98, 1, -5, 7.2f, 5.8f},
+        {kAngry, kAngry, 52, 102, 4.5f, 1, 6.1f, 7.6f},   {kSad, kSadGesture, 59, 101, 2.8f, 6.4f, 9.3f, 10.2f},
+        {kSquint, kSquint, 60, 99, 0, 0, 6.8f, 6.9f},     {kTired, kShut, 59, 101, .5f, 9.5f, 7.2f, 6.2f},
+        {kTired, kTiredShut, 59, 101, .5f, 9.5f, 7.2f, 6.2f},
     };
     static constexpr Look curious = {kCurious, kCurious, 59, 94, 0, 0, 8.3f, 9.1f};
     if (mood == Emotion::Doubt && !left) return curious;
     return looks[static_cast<int>(mood)];
+}
+
+constexpr float kPi = 3.14159265f;
+
+bool Drowsy(Emotion mood)
+{
+    return mood == Emotion::Sleepy || mood == Emotion::Tired;
+}
+
+constexpr int kStepMs = 40;                                     // the eyes change at most 25 times a second
+constexpr int kCloseMs = 80, kOpenMs = 120, kReleaseMs = 160;  // a blink: shut by 80 ms, open again by 280 ms
+static_assert(kCloseMs <= kSwapMs && kSwapMs <= kOpenMs && kOpenMs + kReleaseMs == kCutMs);
+
+int32_t Steps(uint32_t ms)
+{
+    const auto t = static_cast<int32_t>(ms);  // negative for a look whose animation has not started
+    return t < 0 ? -1 : t / kStepMs * kStepMs;
 }
 
 float Ease(float t)
@@ -115,9 +143,54 @@ float Ease(float t)
     return t * t * (3 - 2 * t);
 }
 
+float InverseEase(float y)
+{
+    return .5f - std::sin(std::asin(std::clamp(1 - 2 * y, -1.f, 1.f)) / 3);
+}
+
 float Pulse(float t, int close, int reopen, int release)
 {
     return Ease(t / close) * (1 - Ease((t - reopen) / release));
+}
+
+int Byte(float unit)
+{
+    return static_cast<int>(unit * 255 + .5f);
+}
+
+// Neutral's blinks: the gap after each, and whether it is a double. Uneven gaps read as alive where a steady
+// beat reads as a metronome. The pattern repeats every 84 s.
+struct Blink {
+    int gap;
+    bool twice;
+};
+constexpr Blink kBlinks[] = {{3520, false}, {6480, true},  {6960, false}, {5960, false}, {4920, false}, {5400, false},
+                             {4400, true},  {4880, false}, {3840, false}, {6800, false}, {3320, false}, {6280, false},
+                             {5240, false}, {5760, true},  {4720, false}, {5240, false}};
+constexpr int kTwiceMs    = 400;  // a double blink's second one starts this long after the first
+constexpr int kBlinkCycle = [] {
+    int sum = 0;
+    for (const Blink& blink : kBlinks) sum += blink.gap;
+    return sum;
+}();
+static_assert([] {
+    for (const Blink& blink : kBlinks)
+        if (blink.gap % kStepMs) return false;
+    return kTwiceMs % kStepMs == 0;
+}(), "blinks on whole frames all show the same frames");
+
+float NeutralBlink(int32_t t)
+{
+    if (t < 5200) return 0;
+    int phase = (t - 5200) % kBlinkCycle;
+    for (const Blink& blink : kBlinks) {
+        if (phase < blink.gap) {
+            const float twice = blink.twice ? Pulse(phase - kTwiceMs, kCloseMs, kOpenMs, kReleaseMs) : 0;
+            return std::max(Pulse(phase, kCloseMs, kOpenMs, kReleaseMs), twice);
+        }
+        phase -= blink.gap;
+    }
+    return 0;
 }
 
 // One pixel of antialiasing at the ellipse edge. Clip the pupil and catchlight together to the lid.
@@ -127,44 +200,115 @@ float Ellipse(float dx, float dy, float rx, float ry)
     return std::clamp(.5f + (1 - x * x - y * y) * std::min(rx, ry) * .5f, 0.f, 1.f);
 }
 
-}  // namespace
+struct Motion {
+    float gesture = 0, blink = 0;
+    bool wander = false;  // the look moves the pupils itself
+    float gazeX = 0, gazeY = 0;
+};
 
-Frame Sample(Emotion mood, bool left, uint32_t elapsedMs, int weight, int gazeX, int gazeY)
+// What a look does by itself, t ms after it settled. Before that (t < 0) it rests.
+Motion Own(Emotion mood, bool left, int32_t t)
 {
-    if (mood == Emotion::Doubt) return {mood, left, 0, 0, 0, 0};
-    const uint32_t t = elapsedMs / 40 * 40;
-    float gesture    = 0;
-    float blink      = 1.f - std::clamp(weight, 0, 100) / 100.f;
-    if (mood == Emotion::Sleepy && t < 1520) {
-        gesture = Pulse(static_cast<float>(t) - (left ? 0 : 115), 620, 850, 530);
-    } else if (mood == Emotion::Happy && t < 600) {
-        gesture = Pulse(t, 180, 255, 340);
-    } else if (mood == Emotion::Sad && t < 720) {
-        const float dt   = std::max(0.f, static_cast<float>(t) - (left ? 0 : 35));
-        const float wave = std::sin(3.14159265f * dt / 245);
-        gesture          = wave * wave * (1 - Ease((dt - 110) / 570));
-    } else if (mood == Emotion::Neutral && t >= 5200) {
-        const uint32_t phase = (t - 5200) % 5600;
-        if (phase < 280) blink = std::max(blink, Pulse(phase, 80, 120, 160));
+    Motion m;
+    if (mood == Emotion::Doubt) {
+        // The pupils rest up and to the viewer's left, glance up, and come back. They blink as they set off.
+        constexpr Point kAside = {-6.7f, -4.8f}, kUp = {-1.5f, -6.2f};
+        const float phase = t < 0 ? 0 : t % 3600;
+        const float k     = Ease((phase - 1400) / 400) * (1 - Ease((phase - 2800) / 400));
+        m.wander          = true;
+        m.gazeX           = kAside.x + k * (kUp.x - kAside.x);
+        m.gazeY           = kAside.y + k * (kUp.y - kAside.y);
+        m.blink           = t < 0 ? 0 : Pulse(phase - 1400, kCloseMs, kOpenMs, kReleaseMs);
+        return m;
     }
-    return {mood, left, static_cast<int>(gesture * 255 + .5f), static_cast<int>(blink * 255 + .5f), gazeX, gazeY};
+    if (t < 0) return m;
+    const float lag = left ? 0 : 115;  // the far lid trails
+    switch (mood) {
+        case Emotion::Neutral:
+            m.blink = NeutralBlink(t);
+            break;
+        case Emotion::Happy:
+            m.gesture = Pulse(t, 180, 255, 340);
+            break;
+        case Emotion::Sad: {
+            const float dt   = std::max(0.f, t - (left ? 0.f : 35.f));
+            const float wave = std::sin(3.14159265f * dt / 245);
+            m.gesture        = wave * wave * (1 - Ease((dt - 110) / 570));
+            break;
+        }
+        case Emotion::Tired:  // one slow blink; then every 7 s the lids sink most of the way and catch themselves
+            m.gesture = t < 5000 ? Pulse(t - lag, 620, 850, 530) : .62f * Pulse((t - 5000) % 7000 - lag, 1400, 1650, 220);
+            break;
+        case Emotion::Sleepy:  // the lids sink shut, then swell and settle with each breath
+            m.gesture = Ease((t - lag) / 900);
+            if (t > 1200) m.gesture -= .16f * (1 - std::cos(2 * kPi * (t - 1200) / 4200)) / 2;
+            break;
+        default:
+            break;
+    }
+    return m;
 }
 
-Point Center(const Frame& frame)
+Point Place(Emotion mood, bool left)
 {
-    const Look& look = LookFor(frame.emotion, frame.left);
-    return {160 + (frame.left ? -look.spacing : look.spacing),
-            look.level + (frame.emotion == Emotion::Sleepy && frame.left ? 1 : 0)};
+    const Look& look = LookFor(mood, left);
+    return {160 + (left ? -look.spacing : look.spacing) * kScale,
+            120 + (look.level - 120) * kScale + (Drowsy(mood) && left ? 1 : 0)};
+}
+
+}  // namespace
+
+Timeline Settled(Emotion emotion, bool left, uint32_t start)
+{
+    return {emotion, emotion, start, start - kCutMs, Place(emotion, left)};
+}
+
+Timeline Change(const Timeline& line, Emotion emotion, bool left, uint32_t now)
+{
+    const bool swapped = Steps(now - line.cutStart) >= kSwapMs;
+    const Frame shown  = Sample(line, left, now);
+    // Start the close as far along as the lids already are. Round up so they never open first.
+    const float closed     = kCloseMs * InverseEase(shown.blink / 255.f) / kStepMs;
+    const uint32_t closing = static_cast<uint32_t>(std::ceil(closed - .01f)) * kStepMs;
+    return {shown.emotion, emotion, swapped ? line.cutStart + kCutMs : line.fromStart, now - closing,
+            Center(line, left, now)};
+}
+
+Frame Sample(const Timeline& line, bool left, uint32_t now, int weight, float gazeX, float gazeY)
+{
+    const int32_t since = Steps(now - line.cutStart);
+    Emotion mood        = line.to;
+    int32_t t           = since - kCutMs;
+    float cut           = 0;
+    if (since < kCutMs) {
+        cut = Pulse(since, kCloseMs, kOpenMs, kReleaseMs);
+        if (since < kSwapMs) {
+            mood = line.from;
+            t    = Steps(now - line.fromStart);
+        }
+    }
+    const Motion own  = Own(mood, left, t);
+    const float blink = std::max({cut, own.blink, 1.f - std::clamp(weight, 0, 100) / 100.f});
+    return {mood,   left, Byte(own.gesture), Byte(blink), own.wander ? own.gazeX : gazeX,
+            own.wander ? own.gazeY : gazeY};
+}
+
+Point Center(const Timeline& line, bool left, uint32_t now)
+{
+    const Point to = Place(line.to, left);
+    const float k  = Ease(static_cast<float>(Steps(now - line.cutStart)) / kCutMs);
+    return {line.place.x + k * (to.x - line.place.x), line.place.y + k * (to.y - line.place.y)};
 }
 
 lipsync::Box Draw(const Frame& frame, uint8_t* pixels, int stride)
 {
     const Look& look    = LookFor(frame.emotion, frame.left);
+    const bool drowsy   = Drowsy(frame.emotion);
     const float gesture = frame.gesture / 255.f, blink = frame.blink / 255.f;
     const float scale  = frame.emotion == Emotion::Sad ? .90f : 1.f;
-    const float sx     = frame.left ? scale : -scale;
-    const float sy     = frame.emotion == Emotion::Sleepy && frame.left ? .90f : scale;
-    const float lift   = frame.emotion == Emotion::Happy ? -2.5f * gesture : 0;
+    const float sx     = (frame.left ? scale : -scale) * kScale;
+    const float sy     = (drowsy && frame.left ? .90f : scale) * kScale;
+    const float lift   = (frame.emotion == Emotion::Happy ? -2.5f * gesture : 0) * kScale;
     const float origin = kTile / 2;
 
     Point knots[16];
@@ -188,14 +332,17 @@ lipsync::Box Draw(const Frame& frame, uint8_t* pixels, int stride)
             outline[count++] = {origin + sx * x, origin + sy * y + lift};
         }
     }
-    const auto box      = lipsync::Fill(outline, count, pixels, stride, kTile);
-    const bool thinking = frame.emotion == Emotion::Doubt;
-    const float travel  = frame.emotion == Emotion::Happy ? 4 : frame.emotion == Emotion::Sleepy ? -4 : 0;
-    const float px      = origin + sx * look.pupilX + (thinking ? -6.7f : frame.gazeX);
-    const float py      = origin + sy * (look.pupilY + travel * gesture) + lift + (thinking ? -4.8f : frame.gazeY);
-    const float rx = scale * look.rx, ry = sy * look.ry;
-    const float glint      = scale * (frame.emotion == Emotion::Sleepy ? 1.35f : 1.9f);
-    const float visibility = 1 - Ease((blink - .7f) / .3f);
+    const auto box = lipsync::Fill(outline, count, pixels, stride, kTile);
+    if (frame.emotion == Emotion::Happy) return box;  // clean ^ ^ arcs: a pupil would nick their tops
+    const float travel = drowsy ? -4 : 0;
+    const float px     = origin + sx * look.pupilX + frame.gazeX * kScale;
+    const float py     = origin + sy * (look.pupilY + travel * gesture) + lift + frame.gazeY * kScale;
+    const float rx = scale * look.rx * kScale, ry = sy * look.ry;
+    const float glint = scale * (drowsy ? 1.35f : 1.9f) * kScale;
+    // Asleep, the pupil goes as the lids sink, before they are low enough for a breath to bring it back.
+    // Elsewhere a gesture never closes the lids, so only a blink hides it.
+    const float visibility = frame.emotion == Emotion::Sleepy ? 1 - Ease((std::max(blink, gesture) - .5f) / .3f)
+                                                              : 1 - Ease((blink - .7f) / .3f);
     if (visibility > 0) {
         for (int y = box.top; y < box.bottom; ++y) {
             for (int x = box.left; x < box.right; ++x) {

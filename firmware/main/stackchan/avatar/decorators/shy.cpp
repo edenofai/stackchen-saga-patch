@@ -11,19 +11,18 @@ using namespace uitk;
 using namespace uitk::lvgl_cpp;
 using namespace stackchan::avatar;
 
-static const Vector2i _shy_left_default_position  = Vector2i(-108, 28);
-static const Vector2i _shy_right_default_position = Vector2i(108, 28);
-static const lv_color_t _shy_default_color        = lv_color_hex(0xF7A59E);
+static const Vector2i _shy_default_place   = Vector2i(108, 28);  // the right cheek
+static const lv_color_t _shy_default_color = lv_color_hex(0xF7A59E);
 
 LV_IMAGE_DECLARE(decorator_shy);
 
-ShyDecorator::ShyDecorator(lv_obj_t* parent, uint32_t destroyAfterMs)
+ShyDecorator::ShyDecorator(lv_obj_t* parent, uint32_t destroyAfterMs) : _place(_shy_default_place)
 {
     // Initialize Left Image
     _left = std::make_unique<Image>(parent);
     _left->setSrc(&decorator_shy);
     _left->setAlign(LV_ALIGN_CENTER);
-    _left->setPos(_shy_left_default_position.x, _shy_left_default_position.y);
+    _left->setPos(-_place.x, _place.y);
     _left->setTransformPivot(_left->getWidth() / 2, _left->getHeight() / 2);
     _left->setImageRecolorOpa(LV_OPA_COVER);
     _left->setImageRecolor(_shy_default_color);
@@ -32,7 +31,7 @@ ShyDecorator::ShyDecorator(lv_obj_t* parent, uint32_t destroyAfterMs)
     _right = std::make_unique<Image>(parent);
     _right->setSrc(&decorator_shy);
     _right->setAlign(LV_ALIGN_CENTER);
-    _right->setPos(_shy_right_default_position.x, _shy_right_default_position.y);
+    _right->setPos(_place.x, _place.y);
     _right->setTransformPivot(_right->getWidth() / 2, _right->getHeight() / 2);
     _right->setImageRecolorOpa(LV_OPA_COVER);
     _right->setImageRecolor(_shy_default_color);
@@ -62,11 +61,17 @@ void ShyDecorator::_update()
 void ShyDecorator::setPosition(int x, int y)
 {
     if (_left) {
-        _left->setPos(x + _shy_left_default_position.x, y + _shy_left_default_position.y);
+        _left->setPos(x - _place.x, y + _place.y);
     }
     if (_right) {
-        _right->setPos(x + _shy_right_default_position.x, y + _shy_right_default_position.y);
+        _right->setPos(x + _place.x, y + _place.y);
     }
+}
+
+void ShyDecorator::setPlace(int x, int y)
+{
+    _place = Vector2i(x, y);
+    setPosition(0, 0);
 }
 
 void ShyDecorator::setRotation(int rotation)

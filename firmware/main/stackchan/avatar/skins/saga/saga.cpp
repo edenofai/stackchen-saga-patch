@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: MIT
  */
 #include "saga.h"
+#include "../../decorators/decorators.h"
 #include <esp_timer.h>
 #include <algorithm>
 #include <cmath>
@@ -16,14 +17,18 @@ namespace {
 
 const lv_color_t kAmber = lv_color_hex(0xFFC24A);
 const lv_color_t kBlack = lv_color_black();
+// Warm accents for the stock decorators: the heart stands out; the blush stays darker than the face's lines.
+const lv_color_t kEmber = lv_color_hex(0xFF7A2E);
+const lv_color_t kRust  = lv_color_hex(0xA8461C);
 
 constexpr int kFaceWidth = 320, kFaceHeight = 240;
 
 constexpr int kReach = 16;  // pixels a feature moves at position 100
 
-// Mouth: its picture, and where the middle of a neutral mouth sits in it.
-constexpr int kMouthLeft = 104, kMouthTop = 116, kMouthWidth = 112, kMouthHeight = 72;
-constexpr Point kMouthCentre = {56, 30};  // (160, 146) on the face
+// Mouth: its picture, and where the middle of a neutral mouth sits in it, 26 art pixels below the screen's centre.
+// The picture holds every pose in every mood, tilted 10 degrees either way.
+constexpr int kMouthLeft = 96, kMouthTop = 116, kMouthWidth = 128, kMouthHeight = 72;
+constexpr Point kMouthCentre = {160 - kMouthLeft, 120 + 26 * eye::kScale - kMouthTop};
 
 constexpr int kOpenWeight = 30;      // without poses, a mouth this heavy is open
 constexpr float kMaxTilt  = 10;
@@ -69,6 +74,21 @@ void SagaAvatar::setEmotion(const Emotion& emotion)
         mouth().setRotation(0);
     }
     Avatar::setEmotion(emotion);
+}
+
+// Places are from the screen's centre, fitted to the neutral eyes at (±72, -25).
+void SagaAvatar::dress(Decorator& decorator)
+{
+    if (auto* heart = dynamic_cast<HeartDecorator*>(&decorator)) {
+        heart->setColor(kEmber);
+        heart->setPosition(110, -70);  // above and outside the right eye
+    } else if (auto* blush = dynamic_cast<ShyDecorator*>(&decorator)) {
+        blush->setColor(kRust);
+        blush->setPlace(89, 14);  // below and outside each eye, clear of the smile
+    } else if (auto* dizzy = dynamic_cast<DizzyDecorator*>(&decorator)) {
+        dizzy->setColor(kAmber);
+        dizzy->setPlace(72, -25);  // over the eyes, which hide while it spins
+    }
 }
 
 Container* SagaAvatar::getPanel() const
@@ -224,7 +244,7 @@ void SagaMouth::draw(const MouthPose& pose)
 {
     const Box before = _box;
     _layer.clear(before);
-    MouthOutline(pose, kMouthCentre, _outline);
+    MouthOutline(pose, kMouthCentre, _outline, eye::kScale);
     _box   = Fill(_outline, kMouthPoints, _layer.pixels(), _layer.stride(), kMouthHeight);
     _drawn = pose;
     _layer.redraw(before);

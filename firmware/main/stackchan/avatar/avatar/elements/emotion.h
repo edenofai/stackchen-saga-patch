@@ -13,7 +13,8 @@ enum class Emotion {
     Angry,
     Sad,
     Doubt,
-    Sleepy,
+    Sleepy,  // asleep: XiaoZhi's "sleepy" while the robot saves power
+    Tired,   // awake, with heavy lids
 };
 
 }  // namespace stackchan::avatar

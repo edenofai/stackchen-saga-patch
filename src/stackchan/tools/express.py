@@ -11,7 +11,7 @@ from ._base import ToolArgs, ToolContext, handle_device_errors
 from ._head import NATIVE_GESTURES
 
 
-EMOTIONS = ("neutral", "happy", "angry", "sad", "sleepy", "doubtful")
+EMOTIONS = ("neutral", "happy", "angry", "sad", "tired", "doubtful")
 FACE_MESSAGE = "Your expression is now {emotion}."
 GESTURE_MESSAGES = {
     "nod": "You started nodding.",

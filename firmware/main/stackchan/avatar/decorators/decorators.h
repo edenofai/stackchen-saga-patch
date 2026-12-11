@@ -140,11 +140,14 @@ public:
     void setPosition(int x, int y);
     void setRotation(int rotation) override;
     void setColor(lv_color_t color);
+    // The right image's place from the screen's centre; the left one mirrors it.
+    void setPlace(int x, int y);
     void setVisible(bool visible) override;
 
 private:
     std::unique_ptr<uitk::lvgl_cpp::Image> _left;
     std::unique_ptr<uitk::lvgl_cpp::Image> _right;
+    uitk::Vector2i _place;
 
     uint32_t _destroy_at = 0;
     bool _has_lifetime   = false;
@@ -173,11 +176,14 @@ public:
     void setPosition(int x, int y);
     void setRotation(int rotation) override;
     void setColor(lv_color_t color);
+    // The right image's place from the screen's centre; the left one mirrors it.
+    void setPlace(int x, int y);
     void setVisible(bool visible) override;
 
 private:
     std::unique_ptr<uitk::lvgl_cpp::Image> _left;
     std::unique_ptr<uitk::lvgl_cpp::Image> _right;
+    uitk::Vector2i _place;
 
     uint32_t _destroy_at            = 0;
     uint32_t _next_animation_tick   = 0;

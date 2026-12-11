@@ -16,6 +16,8 @@ public:
     uitk::lvgl_cpp::Container* getPanel() const;
 
 private:
+    void dress(Decorator& decorator) override;
+
     std::unique_ptr<uitk::lvgl_cpp::Container> _pannel;
 };
 
@@ -47,15 +49,14 @@ class SagaEye : public Feature {
 public:
     SagaEye(lv_obj_t* parent, bool left, uint32_t now);
     void setEmotion(const Emotion& emotion) override;
-    Emotion getEmotion() const override { return _emotion; }
+    Emotion getEmotion() const override { return _line.to; }
     void setVisible(bool visible) override;
     void _update() override;
 
 private:
     SagaLayer _layer;
     bool _left;
-    Emotion _emotion = Emotion::Neutral;
-    uint32_t _entered;
+    eye::Timeline _line;
     eye::Frame _drawn{};
     bool _dirty = true;
     lipsync::Box _box{};

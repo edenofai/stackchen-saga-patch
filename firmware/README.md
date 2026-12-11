@@ -35,6 +35,9 @@ The host build also renders the Saga face at the LCD’s native 320 × 240 resol
 
 ```sh
 build/host-tests/saga_face_preview sad 120 > build/sad-quiver.pgm
+build/host-tests/saga_face_preview neutral:angry 100 > build/cut.pgm
 ```
 
-Choose `neutral`, `happy`, `angry`, `sad`, `sleepy`, or `thinking`. The second argument is milliseconds since the emotion changed. The display tints these grayscale frames honey amber. Happy’s squint (200 ms), Sad’s quiver (120 ms), and Sleepy’s slow blink (800 ms) play once on entry. At 5280 ms, Neutral is mid-blink and the other five expressions hold their resting poses. On the robot, random idle glances also belong to Neutral.
+Choose `neutral`, `happy`, `angry`, `sad`, `thinking`, `tired`, or `sleepy` (asleep). The second argument is milliseconds since the emotion was set. `from:to` shows a change: the face rests on `from` and switches to `to` at 0 ms. The lids shut by 80 ms, the look swaps at 100 ms, and they are open again at 280 ms, when the new look’s own animation starts. The display tints these grayscale frames honey amber. Happy’s squint (200 ms), Sad’s quiver (120 ms), and Tired’s slow blink (800 ms) play once on entry. From 5000 ms Tired’s lids sink and catch themselves every 7 s. Asleep lids sink shut over about 1 s, then breathe every 4.2 s. Neutral blinks from 5200 ms after uneven gaps of 3.3–7 s, some of them doubles; the pattern repeats every 83.72 s. Thinking glances up and back every 3.6 s. Happy, Angry and Sad hold their resting poses. On the robot, random idle glances also belong to Neutral.
+
+[`docs/saga-face/`](../docs/saga-face/index.html) shows the same faces in a browser, animated, from a JavaScript copy of this code, and is where design proposals for the face are reviewed before they go on the robot.

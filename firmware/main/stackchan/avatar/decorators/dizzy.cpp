@@ -11,21 +11,20 @@ using namespace uitk;
 using namespace uitk::lvgl_cpp;
 using namespace stackchan::avatar;
 
-static const Vector2i _dizzy_left_default_position  = Vector2i(-70, -16);
-static const Vector2i _dizzy_right_default_position = Vector2i(70, -16);
+static const Vector2i _dizzy_default_place = Vector2i(70, -16);  // over the right eye
 
 static const lv_color_t _dizzy_default_color = lv_color_hex(0xFFFFFF);
 
 LV_IMAGE_DECLARE(decorator_dizzy);
 
 DizzyDecorator::DizzyDecorator(lv_obj_t* parent, uint32_t destroyAfterMs, uint32_t animationIntervalMs)
-    : _animation_interval_ms(animationIntervalMs)
+    : _place(_dizzy_default_place), _animation_interval_ms(animationIntervalMs)
 {
     // Initialize Left Image
     _left = std::make_unique<Image>(parent);
     _left->setSrc(&decorator_dizzy);
     _left->setAlign(LV_ALIGN_CENTER);
-    _left->setPos(_dizzy_left_default_position.x, _dizzy_left_default_position.y);
+    _left->setPos(-_place.x, _place.y);
     _left->setTransformPivot(_left->getWidth() / 2, _left->getHeight() / 2);
     _left->setRotation(0);
     _left->setImageRecolorOpa(LV_OPA_COVER);
@@ -35,7 +34,7 @@ DizzyDecorator::DizzyDecorator(lv_obj_t* parent, uint32_t destroyAfterMs, uint32
     _right = std::make_unique<Image>(parent);
     _right->setSrc(&decorator_dizzy);
     _right->setAlign(LV_ALIGN_CENTER);
-    _right->setPos(_dizzy_right_default_position.x, _dizzy_right_default_position.y);
+    _right->setPos(_place.x, _place.y);
     _right->setTransformPivot(_right->getWidth() / 2, _right->getHeight() / 2);
     _right->setRotation(450);
     _right->setImageRecolorOpa(LV_OPA_COVER);
@@ -87,11 +86,17 @@ void DizzyDecorator::_update()
 void DizzyDecorator::setPosition(int x, int y)
 {
     if (_left) {
-        _left->setPos(x + _dizzy_left_default_position.x, y + _dizzy_left_default_position.y);
+        _left->setPos(x - _place.x, y + _place.y);
     }
     if (_right) {
-        _right->setPos(x + _dizzy_right_default_position.x, y + _dizzy_right_default_position.y);
+        _right->setPos(x + _place.x, y + _place.y);
     }
+}
+
+void DizzyDecorator::setPlace(int x, int y)
+{
+    _place = Vector2i(x, y);
+    setPosition(0, 0);
 }
 
 void DizzyDecorator::setRotation(int rotation)

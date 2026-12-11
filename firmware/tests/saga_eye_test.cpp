@@ -2,6 +2,7 @@
 #include <stackchan/avatar/skins/saga/eye_art.h>
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <set>
@@ -30,54 +31,160 @@ Image Render(const Frame& frame)
     return image;
 }
 
+constexpr Emotion kAll[] = {Emotion::Neutral, Emotion::Happy,  Emotion::Angry, Emotion::Sad,
+                            Emotion::Doubt,   Emotion::Sleepy, Emotion::Tired};
+
+// A look that has rested since 0 ms, sampled at ms.
+Frame At(Emotion mood, bool left, uint32_t ms, int weight = 100, float gazeX = 0, float gazeY = 0)
+{
+    return Sample(Settled(mood, left, 0), left, ms, weight, gazeX, gazeY);
+}
+
+// Follows one eye through a change of look, 40 ms at a time, and checks that nothing jumps.
+struct Watch {
+    bool left;
+    Timeline line;
+    Frame frame;
+    stackchan::lipsync::Point center;
+
+    Watch(Emotion mood, bool left, uint32_t now)
+        : left(left), line(Settled(mood, left, 0)), frame(Sample(line, left, now)), center(Center(line, left, now))
+    {
+    }
+
+    void change(Emotion mood, uint32_t now)
+    {
+        line = Change(line, mood, left, now);
+        step(now);
+    }
+
+    void step(uint32_t now)
+    {
+        const Frame next = Sample(line, left, now);
+        const auto at    = Center(line, left, now);
+        Check(next.emotion == frame.emotion || (next.blink == 255 && frame.blink == 255),
+              "looks swap only while the lids are shut");
+        Check(std::abs(next.blink - frame.blink) <= 128, "lids move at most halfway in a step");
+        Check(std::hypot(at.x - center.x, at.y - center.y) <= 3, "eyes glide to their new place");
+        frame  = next;
+        center = at;
+    }
+};
+
+void TestChanges()
+{
+    for (auto from : kAll) {
+        for (auto to : kAll) {
+            if (from == to) continue;
+            for (bool left : {false, true}) {
+                // The from-look mid-blink or mid-glance must close from where its lids are.
+                for (uint32_t at : {3000u, 1440u, 1560u, 5240u, 5360u}) {
+                    Watch eye(from, left, at);
+                    eye.change(to, at);
+                    for (uint32_t now = at + 40; now <= at + 600; now += 40) eye.step(now);
+                    Check(eye.frame.emotion == to, "the new look shows");
+                    const uint32_t open = eye.line.cutStart + kCutMs;
+                    const auto settled  = Settled(to, left, open);
+                    for (uint32_t now : {open, open + 1000})
+                        Check(Sample(eye.line, left, now) == Sample(settled, left, now) &&
+                                  Center(eye.line, left, now).x == Center(settled, left, now).x,
+                              "the new look starts its own animation, in its own place, once open");
+                }
+                // A third look interrupts at every point of the change.
+                for (auto next : kAll) {
+                    for (uint32_t after = 0; after <= kCutMs; after += 40) {
+                        Watch eye(from, left, 3000);
+                        eye.change(to, 3000);
+                        for (uint32_t now = 3040; now <= 3000 + after; now += 40) eye.step(now);
+                        const int shut = eye.frame.blink;
+                        if (next != to) eye.change(next, 3000 + after);
+                        Check(eye.frame.blink >= shut, "an interrupted change never reopens the lids first");
+                        for (uint32_t now = 3040 + after; now <= 3600 + after; now += 40) eye.step(now);
+                    }
+                }
+            }
+        }
+    }
+}
+
 }  // namespace
 
 int main()
 {
     std::set<Image> resting;
-    for (auto mood :
-         {Emotion::Neutral, Emotion::Happy, Emotion::Angry, Emotion::Sad, Emotion::Doubt, Emotion::Sleepy}) {
-        const auto rest = Sample(mood, true, 0);
-        resting.insert(Render(rest));
-        Check(Sample(mood, true, 1800) == rest, "entry gesture must settle");
+    for (auto mood : kAll) {
+        resting.insert(Render(At(mood, true, 3000)));
+        if (mood != Emotion::Doubt && mood != Emotion::Sleepy)
+            Check(At(mood, true, 1800) == At(mood, true, 3000), "entry gesture must settle");
         for (uint32_t ms = 0; ms <= 6800; ms += 40) {
-            Render(Sample(mood, false, ms));
-            Render(Sample(mood, true, ms));
+            Render(At(mood, false, ms));
+            Render(At(mood, true, ms));
         }
     }
-    Check(resting.size() == 6, "all six poses must be distinct without the mouth");
-    const auto happy = Sample(Emotion::Happy, true, 200);
-    Check(happy.gesture == 255 && Render(happy) != Render(Sample(Emotion::Happy, true, 0)), "smiling squint");
-    const auto left = Sample(Emotion::Sleepy, true, 320), right = Sample(Emotion::Sleepy, false, 320);
-    Check(left.gesture > right.gesture && right.gesture > 0, "sleepy eyelids stagger");
-    const auto sad = Sample(Emotion::Sad, true, 120);
-    Check(
-        sad.gesture > Sample(Emotion::Sad, true, 360).gesture && sad.gesture > Sample(Emotion::Sad, false, 120).gesture,
-        "quiver decays and the far lid trails");
-    const auto still = Render(Sample(Emotion::Sad, true, 0)), quiver = Render(sad);
+    Check(resting.size() == 7, "all seven poses must be distinct without the mouth");
+    const auto happy = At(Emotion::Happy, true, 200);
+    Check(happy.gesture == 255 && Render(happy) != Render(At(Emotion::Happy, true, 0)), "smiling squint");
+    const auto left = At(Emotion::Tired, true, 320), right = At(Emotion::Tired, false, 320);
+    Check(left.gesture > right.gesture && right.gesture > 0, "tired eyelids stagger");
+    const auto sad = At(Emotion::Sad, true, 120);
+    Check(sad.gesture > At(Emotion::Sad, true, 360).gesture && sad.gesture > At(Emotion::Sad, false, 120).gesture,
+          "quiver decays and the far lid trails");
+    const auto still = Render(At(Emotion::Sad, true, 0)), quiver = Render(sad);
     Check(still != quiver && std::equal(still.begin(), still.begin() + kTile * 15, quiver.begin(),
-                                         [](int a, int b) { return std::abs(a-b) <= 20; }),
+                                         [](int a, int b) { return std::abs(a - b) <= 20; }),
           "sad lower lid quivers, top of eye stays still");
     for (bool leftEye : {false, true}) {
-        const auto open = Sample(Emotion::Neutral, leftEye, 0);
-        for (uint32_t onset : {5200u, 10800u}) {
-            Check(Sample(Emotion::Neutral, leftEye, onset) == open, "neutral starts each blink open");
-            Check(Sample(Emotion::Neutral, leftEye, onset + 40).blink > 0 &&
-                      Sample(Emotion::Neutral, leftEye, onset + 80).blink == 255, "neutral blink eases shut");
-            Check(Sample(Emotion::Neutral, leftEye, onset + 280) == open, "neutral blink reopens");
+        const auto open = At(Emotion::Neutral, leftEye, 0);
+        // The first gaps are 3.52 s and 6.48 s, the second blink is a double, and the pattern repeats after 83.72 s.
+        for (uint32_t onset : {5200u, 8720u, 15200u, 88920u, 92440u}) {
+            Check(At(Emotion::Neutral, leftEye, onset) == open, "neutral starts each blink open");
+            Check(At(Emotion::Neutral, leftEye, onset + 40).blink > 0 &&
+                      At(Emotion::Neutral, leftEye, onset + 80).blink == 255,
+                  "neutral blink eases shut");
+            Check(At(Emotion::Neutral, leftEye, onset + 280) == open, "neutral blink reopens");
         }
-        for (auto mood : {Emotion::Happy, Emotion::Angry, Emotion::Sad, Emotion::Doubt, Emotion::Sleepy}) {
-            const auto rest = Sample(mood, leftEye, 0);
-            for (uint32_t ms = 1520; ms <= 20000; ms += 40)
-                Check(Sample(mood, leftEye, ms) == rest, "non-neutral eyes hold after entry");
+        for (uint32_t ms = 9000; ms < 15200; ms += 40) {
+            const bool second = ms > 9120 && ms < 9400;  // the double's second blink, 400 ms after the first
+            Check((At(Emotion::Neutral, leftEye, ms).blink > 0) == second, "a double blink, then a long gap");
         }
-        const auto thinking = Sample(Emotion::Doubt, leftEye, 0);
-        Check(Sample(Emotion::Doubt, leftEye, 5280, 0, 4, 4) == thinking, "thinking ignores blink and idle gaze");
+        for (auto mood : {Emotion::Happy, Emotion::Angry, Emotion::Sad, Emotion::Tired}) {
+            const auto rest = At(mood, leftEye, 1520);
+            for (uint32_t ms = 1520; ms < 5000; ms += 40)
+                Check(At(mood, leftEye, ms) == rest, "non-neutral eyes hold after entry");
+        }
+        // Every 7 s tired lids sink most of the way, never far enough to hide the pupils, and catch themselves.
+        int deepest = 0;
+        for (uint32_t ms = 5000; ms < 12000; ms += 40) {
+            const auto nod = At(Emotion::Tired, leftEye, ms);
+            deepest        = std::max(deepest, nod.gesture);
+            Check(nod.blink == 0 && At(Emotion::Tired, leftEye, ms + 7000) == nod, "tired nods repeat");
+        }
+        Check(deepest > 150 && deepest < 170 && At(Emotion::Tired, leftEye, 8000) == At(Emotion::Tired, leftEye, 3000),
+              "a tired nod sinks and recovers");
+        // Asleep, the shut lids look exactly as they would with the pupil moved far out of the tile, through a breath.
+        Check(At(Emotion::Sleepy, leftEye, 1200).gesture == 255, "asleep lids end shut");
+        int lowest = 255;
+        for (uint32_t ms = 1200; ms <= 5400; ms += 40) {
+            auto lidsAlone = At(Emotion::Sleepy, leftEye, ms);
+            lowest         = std::min(lowest, lidsAlone.gesture);
+            lidsAlone.gazeX = 100;
+            Check(Render(At(Emotion::Sleepy, leftEye, ms)) == Render(lidsAlone), "asleep lids hide the pupil");
+        }
+        Check(lowest < 220 && At(Emotion::Sleepy, leftEye, 5400) == At(Emotion::Sleepy, leftEye, 1200),
+              "asleep lids breathe every 4.2 s");
+        Check(Render(At(Emotion::Tired, leftEye, 3000)) != Render(At(Emotion::Tired, leftEye, 3000, 100, 100, 0)),
+              "tired eyes show their pupils");
+        const auto thinking = At(Emotion::Doubt, leftEye, 0);
+        Check(At(Emotion::Doubt, leftEye, 0, 100, 4, 4) == thinking, "thinking ignores the idle gaze");
+        Check(At(Emotion::Doubt, leftEye, 2000).gazeX > thinking.gazeX + 4, "thinking pupils glance up");
+        Check(At(Emotion::Doubt, leftEye, 1480).blink == 255, "thinking blinks as the pupils set off");
+        Check(At(Emotion::Doubt, leftEye, 3600) == thinking, "thinking pupils come back");
         const auto im = Render(thinking);
         // Both dark pupils are in the upper-left quadrant, including the mirrored right eye.
         Check(im[(kTile / 2 - 4) * kTile + kTile / 2 - 6] < 10 && im[(kTile / 2 + 3) * kTile + kTile / 2 + 6] > 230,
               "thinking pupil direction");
     }
-    Check(Render(Sample(Emotion::Neutral, true, 0, 100, 3, -2)) != Render(Sample(Emotion::Neutral, true, 0)),
+    Check(Render(At(Emotion::Neutral, true, 0, 100, 3, -2)) != Render(At(Emotion::Neutral, true, 0)),
           "ordinary gaze moves the pupil");
+    TestChanges();
 }

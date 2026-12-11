@@ -124,7 +124,7 @@ void testPlaybackTail()
 void testGoals()
 {
     const MouthPose closed = MouthGoal(Viseme::Closed, Mood::Neutral);
-    expectNear(closed.width, 76, 0, "closed width");
+    expectNear(closed.width, 58, 0, "closed width");
     expectNear(closed.height, 4, 0, "closed height");
     expectNear(closed.bend, 0, 0, "closed bend");
 
@@ -174,12 +174,14 @@ void testMotion()
 
 void testFill()
 {
-    constexpr int kWidth = 112, kHeight = 72, kGuard = 3 * kWidth;
-    constexpr Point kCentre = {56, 30};
+    // SagaMouth's picture in skins/saga/saga.cpp, and the face's scale.
+    constexpr int kWidth = 128, kHeight = 72, kGuard = 3 * kWidth;
+    constexpr Point kCentre = {64, 35.2f};
+    constexpr float kScale  = 1.2f;
     Point outline[kMouthPoints];
-    const auto render = [&](const MouthPose& pose, Point centre, Box& box) {
+    const auto render = [&](const MouthPose& pose, Point centre, Box& box, float scale = 1) {
         std::vector<uint8_t> image(kGuard + kWidth * kHeight + kGuard, 0);
-        MouthOutline(pose, centre, outline);
+        MouthOutline(pose, centre, outline, scale);
         box = Fill(outline, kMouthPoints, image.data() + kGuard, kWidth, kHeight);
         for (int i = 0; i < kGuard; i++) {
             expect(image[i] == 0 && image[image.size() - 1 - i] == 0, "nothing outside the picture");
@@ -194,8 +196,9 @@ void testFill()
 
     Box box;
     const MouthPose ah = MouthGoal(Viseme::AH, Mood::Neutral);
-    const auto open  = render(ah, kCentre, box);
-    expect(box.left >= 56 - 28 && box.right <= 56 + 28 && box.top >= 30 - 18 && box.bottom <= 30 + 18,
+    const Point middle = {64, 30};  // on a pixel, so the open mouth is symmetric
+    const auto open    = render(ah, middle, box);
+    expect(box.left >= 64 - 28 && box.right <= 64 + 28 && box.top >= 30 - 18 && box.bottom <= 30 + 18,
            "the open mouth is where its pose says");
     expect(ink(open) > 0.7f * ah.width * ah.height && ink(open) < ah.width * ah.height, "the open mouth is filled");
     for (int y = 0; y < kHeight; y++) {
@@ -205,21 +208,23 @@ void testFill()
             expect(std::abs(open[y * kWidth + x] - open[y * kWidth + kWidth - 1 - x]) <= 2, "left matches right");
         }
     }
-    expect(open[30 * kWidth + 56] == 255, "solid in the middle");
+    expect(open[30 * kWidth + 64] == 255, "solid in the middle");
     expect(std::abs(box.top + box.bottom - 2 * 30) <= 1, "opens as far up as down");
 
-    // The closed mouth is a bar 76 by 4 with round ends.
-    const auto closed = render(MouthGoal(Viseme::Closed, Mood::Neutral), kCentre, box);
-    expectNear(ink(closed), 76 * 4, 76 * 4 * 0.1f, "closed mouth area");
+    // The closed mouth is a bar with round ends; the face's scale makes it 1.2 times as long and thick.
+    const MouthPose bar = MouthGoal(Viseme::Closed, Mood::Neutral);
+    const auto closed   = render(bar, middle, box);
+    expectNear(ink(closed), bar.width * 4, bar.width * 4 * 0.1f, "closed mouth area");
     expect(box.bottom - box.top <= 5, "closed mouth height");
+    expectNear(ink(render(bar, middle, box, kScale)), ink(closed) * kScale * kScale, ink(closed) * 0.1f, "scaled");
 
-    // Every pose in every mood fits the picture, tilted as far as the face tilts it.
-    for (int mood = 0; mood < 6; mood++) {
+    // Every pose in every mood fits the picture at the face's scale, tilted as far as the face tilts it.
+    for (int mood = 0; mood <= static_cast<int>(Mood::Tired); mood++) {
         for (int viseme = 0; viseme < kVisemes; viseme++) {
             for (float tilt : {-10.0f, 10.0f}) {
                 MouthPose pose = MouthGoal(static_cast<Viseme>(viseme), static_cast<Mood>(mood));
                 pose.tilt += tilt;
-                render(pose, kCentre, box);
+                render(pose, kCentre, box, kScale);
                 expect(box.left > 0 && box.top > 0 && box.right < kWidth && box.bottom < kHeight, "poses fit");
             }
         }

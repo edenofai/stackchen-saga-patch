@@ -16,10 +16,10 @@ index 0000000000000000000000000000000000000000..60c6d2248eb1f52c09651d5ab83752d2
 +
 +A flash session is done only when the serial log shows `Activation done` from the new app. If it does not boot, reset the flash chip and then reset the robot with the watchdog.
 diff --git a/firmware/README.md b/firmware/README.md
-index a6223f99f602eaf6c022fd4ff5156ba1c8bcb60f..3e6d80b97c3b810f56991f3c51c7bed12a3fdd89 100644
+index a6223f99f602eaf6c022fd4ff5156ba1c8bcb60f..2cda083704fae57e46265aed20733e4a3d865fc2 100644
 --- a/firmware/README.md
 +++ b/firmware/README.md
-@@ -1,34 +1,40 @@
+@@ -1,34 +1,43 @@
 +# Build and install Saga firmware
  
 -## Build
@@ -77,9 +77,12 @@ index a6223f99f602eaf6c022fd4ff5156ba1c8bcb60f..3e6d80b97c3b810f56991f3c51c7bed1
 -idf.py flash
 +```sh
 +build/host-tests/saga_face_preview sad 120 > build/sad-quiver.pgm
++build/host-tests/saga_face_preview neutral:angry 100 > build/cut.pgm
  ```
 +
-+Choose `neutral`, `happy`, `angry`, `sad`, `sleepy`, or `thinking`. The second argument is milliseconds since the emotion changed. The display tints these grayscale frames honey amber. Happy’s squint (200 ms), Sad’s quiver (120 ms), and Sleepy’s slow blink (800 ms) play once on entry. At 5280 ms, Neutral is mid-blink and the other five expressions hold their resting poses. On the robot, random idle glances also belong to Neutral.
++Choose `neutral`, `happy`, `angry`, `sad`, `thinking`, `tired`, or `sleepy` (asleep). The second argument is milliseconds since the emotion was set. `from:to` shows a change: the face rests on `from` and switches to `to` at 0 ms. The lids shut by 80 ms, the look swaps at 100 ms, and they are open again at 280 ms, when the new look’s own animation starts. The display tints these grayscale frames honey amber. Happy’s squint (200 ms), Sad’s quiver (120 ms), and Tired’s slow blink (800 ms) play once on entry. From 5000 ms Tired’s lids sink and catch themselves every 7 s. Asleep lids sink shut over about 1 s, then breathe every 4.2 s. Neutral blinks from 5200 ms after uneven gaps of 3.3–7 s, some of them doubles; the pattern repeats every 83.72 s. Thinking glances up and back every 3.6 s. Happy, Angry and Sad hold their resting poses. On the robot, random idle glances also belong to Neutral.
++
++[`docs/saga-face/`](../docs/saga-face/index.html) shows the same faces in a browser, animated, from a JavaScript copy of this code, and is where design proposals for the face are reviewed before they go on the robot.
 diff --git a/firmware/main/CMakeLists.txt b/firmware/main/CMakeLists.txt
 index d118f7eb6d3b92470835f63d9b8e11e00223feea..b6495649f8b4454b1b75a4bde6a26b4f387d159e 100644
 --- a/firmware/main/CMakeLists.txt
@@ -300,7 +303,7 @@ index 4cd349735553c11a2404de45cfe7faaf3903a367..7dd84b26dcd4724813a0c583c28cc5a1
  
  bool StackChanCamera::StreamCaptures()
 diff --git a/firmware/main/hal/board/stackchan_display.cc b/firmware/main/hal/board/stackchan_display.cc
-index b43b89394ba55cb527c3da0db63e277f58ae2aa1..e965dce60e7901f0637b38ab4cbe86637c2ffce8 100644
+index b43b89394ba55cb527c3da0db63e277f58ae2aa1..b34148753473db8ca7603c1f3cdef683aff25f47 100644
 --- a/firmware/main/hal/board/stackchan_display.cc
 +++ b/firmware/main/hal/board/stackchan_display.cc
 @@ -4,6 +4,8 @@
@@ -407,12 +410,14 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..e965dce60e7901f0637b38ab4cbe8663
      // Map emotion string to stackchan::Emotion
      if (strcmp(emotion, "neutral") == 0) {
          avatar.setEmotion(Emotion::Neutral);
-@@ -345,24 +362,17 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
+@@ -345,24 +362,19 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
          avatar.setEmotion(Emotion::Sad);
      } else if (strcmp(emotion, "crying") == 0) {
          avatar.setEmotion(Emotion::Sad);
 -    } else if (strcmp(emotion, "sleepy") == 0) {
-+    } else if (sleepy) {
++    } else if (strcmp(emotion, "tired") == 0) {
++        avatar.setEmotion(Emotion::Tired);
++    } else if (sleepy) {  // XiaoZhi's power-save sleep, not a mood: the eyes shut
          avatar.setEmotion(Emotion::Sleepy);
          avatar.setSpeech("Zzz…");
 -        is_sleeping_ = true;
@@ -437,7 +442,7 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..e965dce60e7901f0637b38ab4cbe8663
  
      } else if (strcmp(emotion, "doubtful") == 0) {
          avatar.setEmotion(Emotion::Doubt);
-@@ -370,12 +380,6 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
+@@ -370,12 +382,6 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
          ESP_LOGW(TAG, "Unknown emotion: %s, using NEUTRAL", emotion);
          avatar.setEmotion(Emotion::Neutral);
      }
@@ -450,7 +455,7 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..e965dce60e7901f0637b38ab4cbe8663
  }
  
  void StackChanAvatarDisplay::SetChatMessage(const char* role, const char* content)
-@@ -467,7 +471,7 @@ void StackChanAvatarDisplay::SetTheme(Theme* theme)
+@@ -467,7 +473,7 @@ void StackChanAvatarDisplay::SetTheme(Theme* theme)
  
  #include <hal/board/hal_bridge.h>
  static bool _is_xiaozhi_ready = false;
@@ -459,7 +464,7 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..e965dce60e7901f0637b38ab4cbe8663
  bool hal_bridge::is_xiaozhi_ready()
  {
      return _is_xiaozhi_ready;
-@@ -492,80 +496,46 @@ void StackChanAvatarDisplay::SetStatus(const char* status)
+@@ -492,80 +498,46 @@ void StackChanAvatarDisplay::SetStatus(const char* status)
  
      DisplayLockGuard lock(this);
  
@@ -772,12 +777,213 @@ index 0000000000000000000000000000000000000000..9353301f431e55c5b86bf3cadcc0daab
 +if(index EQUAL -1)
 +    message(FATAL_ERROR "Saga requires bounded idle servo polling and a torque check before a motion read.")
 +endif()
+diff --git a/firmware/main/stackchan/avatar/avatar/avatar.h b/firmware/main/stackchan/avatar/avatar/avatar.h
+index 8f79b158f62266df9bd42e05cb0a4ef2f0f6da7c..4d8b9b9fabc221c166dfe0bbaaddab1a3f97ae75 100644
+--- a/firmware/main/stackchan/avatar/avatar/avatar.h
++++ b/firmware/main/stackchan/avatar/avatar/avatar.h
+@@ -113,6 +113,7 @@ public:
+ 
+     int addDecorator(std::unique_ptr<Decorator> decorator)
+     {
++        dress(*decorator);
+         return _decorator_pool.create(std::move(decorator));
+     }
+ 
+@@ -129,6 +130,9 @@ public:
+ protected:
+     Avatar() = default;
+ 
++    // A skin may restyle a stock decorator before it is shown.
++    virtual void dress(Decorator& decorator) {}
++
+     Emotion _emotion = Emotion::Neutral;
+     KeyElements_t _key_elements;
+     ObjectPool<Decorator> _decorator_pool;
+diff --git a/firmware/main/stackchan/avatar/avatar/elements/emotion.h b/firmware/main/stackchan/avatar/avatar/elements/emotion.h
+index 5b1ad27c26196d04a91863927678e1600b382e1c..66513e852f1309dea94f072b3ba7794f44c7e587 100644
+--- a/firmware/main/stackchan/avatar/avatar/elements/emotion.h
++++ b/firmware/main/stackchan/avatar/avatar/elements/emotion.h
+@@ -13,7 +13,8 @@ enum class Emotion {
+     Angry,
+     Sad,
+     Doubt,
+-    Sleepy,
++    Sleepy,  // asleep: XiaoZhi's "sleepy" while the robot saves power
++    Tired,   // awake, with heavy lids
+ };
+ 
+ }  // namespace stackchan::avatar
+diff --git a/firmware/main/stackchan/avatar/decorators/decorators.h b/firmware/main/stackchan/avatar/decorators/decorators.h
+index f1d93a1a7304918f1b46a280492cbce9d6a557e2..e61d342bd68e8326866185bfe34287a11ca482de 100644
+--- a/firmware/main/stackchan/avatar/decorators/decorators.h
++++ b/firmware/main/stackchan/avatar/decorators/decorators.h
+@@ -140,11 +140,14 @@ public:
+     void setPosition(int x, int y);
+     void setRotation(int rotation) override;
+     void setColor(lv_color_t color);
++    // The right image's place from the screen's centre; the left one mirrors it.
++    void setPlace(int x, int y);
+     void setVisible(bool visible) override;
+ 
+ private:
+     std::unique_ptr<uitk::lvgl_cpp::Image> _left;
+     std::unique_ptr<uitk::lvgl_cpp::Image> _right;
++    uitk::Vector2i _place;
+ 
+     uint32_t _destroy_at = 0;
+     bool _has_lifetime   = false;
+@@ -173,11 +176,14 @@ public:
+     void setPosition(int x, int y);
+     void setRotation(int rotation) override;
+     void setColor(lv_color_t color);
++    // The right image's place from the screen's centre; the left one mirrors it.
++    void setPlace(int x, int y);
+     void setVisible(bool visible) override;
+ 
+ private:
+     std::unique_ptr<uitk::lvgl_cpp::Image> _left;
+     std::unique_ptr<uitk::lvgl_cpp::Image> _right;
++    uitk::Vector2i _place;
+ 
+     uint32_t _destroy_at            = 0;
+     uint32_t _next_animation_tick   = 0;
+diff --git a/firmware/main/stackchan/avatar/decorators/dizzy.cpp b/firmware/main/stackchan/avatar/decorators/dizzy.cpp
+index c8fd375be9f561039241e8d2b14bf5ae67411789..7719af7d925cca38668ecce4779042041bd24c96 100644
+--- a/firmware/main/stackchan/avatar/decorators/dizzy.cpp
++++ b/firmware/main/stackchan/avatar/decorators/dizzy.cpp
+@@ -11,21 +11,20 @@ using namespace uitk;
+ using namespace uitk::lvgl_cpp;
+ using namespace stackchan::avatar;
+ 
+-static const Vector2i _dizzy_left_default_position  = Vector2i(-70, -16);
+-static const Vector2i _dizzy_right_default_position = Vector2i(70, -16);
++static const Vector2i _dizzy_default_place = Vector2i(70, -16);  // over the right eye
+ 
+ static const lv_color_t _dizzy_default_color = lv_color_hex(0xFFFFFF);
+ 
+ LV_IMAGE_DECLARE(decorator_dizzy);
+ 
+ DizzyDecorator::DizzyDecorator(lv_obj_t* parent, uint32_t destroyAfterMs, uint32_t animationIntervalMs)
+-    : _animation_interval_ms(animationIntervalMs)
++    : _place(_dizzy_default_place), _animation_interval_ms(animationIntervalMs)
+ {
+     // Initialize Left Image
+     _left = std::make_unique<Image>(parent);
+     _left->setSrc(&decorator_dizzy);
+     _left->setAlign(LV_ALIGN_CENTER);
+-    _left->setPos(_dizzy_left_default_position.x, _dizzy_left_default_position.y);
++    _left->setPos(-_place.x, _place.y);
+     _left->setTransformPivot(_left->getWidth() / 2, _left->getHeight() / 2);
+     _left->setRotation(0);
+     _left->setImageRecolorOpa(LV_OPA_COVER);
+@@ -35,7 +34,7 @@ DizzyDecorator::DizzyDecorator(lv_obj_t* parent, uint32_t destroyAfterMs, uint32
+     _right = std::make_unique<Image>(parent);
+     _right->setSrc(&decorator_dizzy);
+     _right->setAlign(LV_ALIGN_CENTER);
+-    _right->setPos(_dizzy_right_default_position.x, _dizzy_right_default_position.y);
++    _right->setPos(_place.x, _place.y);
+     _right->setTransformPivot(_right->getWidth() / 2, _right->getHeight() / 2);
+     _right->setRotation(450);
+     _right->setImageRecolorOpa(LV_OPA_COVER);
+@@ -87,13 +86,19 @@ void DizzyDecorator::_update()
+ void DizzyDecorator::setPosition(int x, int y)
+ {
+     if (_left) {
+-        _left->setPos(x + _dizzy_left_default_position.x, y + _dizzy_left_default_position.y);
++        _left->setPos(x - _place.x, y + _place.y);
+     }
+     if (_right) {
+-        _right->setPos(x + _dizzy_right_default_position.x, y + _dizzy_right_default_position.y);
++        _right->setPos(x + _place.x, y + _place.y);
+     }
+ }
+ 
++void DizzyDecorator::setPlace(int x, int y)
++{
++    _place = Vector2i(x, y);
++    setPosition(0, 0);
++}
++
+ void DizzyDecorator::setRotation(int rotation)
+ {
+     // 这里要注意，手动设置的 rotation 可能会被 update 中的动画覆盖
+diff --git a/firmware/main/stackchan/avatar/decorators/shy.cpp b/firmware/main/stackchan/avatar/decorators/shy.cpp
+index 03641c6e5b3fd35f5e4f3e6027d67cb49b3adb8b..e4f35e5b6d694a852dd8937ce568bef74a8512fd 100644
+--- a/firmware/main/stackchan/avatar/decorators/shy.cpp
++++ b/firmware/main/stackchan/avatar/decorators/shy.cpp
+@@ -11,19 +11,18 @@ using namespace uitk;
+ using namespace uitk::lvgl_cpp;
+ using namespace stackchan::avatar;
+ 
+-static const Vector2i _shy_left_default_position  = Vector2i(-108, 28);
+-static const Vector2i _shy_right_default_position = Vector2i(108, 28);
+-static const lv_color_t _shy_default_color        = lv_color_hex(0xF7A59E);
++static const Vector2i _shy_default_place   = Vector2i(108, 28);  // the right cheek
++static const lv_color_t _shy_default_color = lv_color_hex(0xF7A59E);
+ 
+ LV_IMAGE_DECLARE(decorator_shy);
+ 
+-ShyDecorator::ShyDecorator(lv_obj_t* parent, uint32_t destroyAfterMs)
++ShyDecorator::ShyDecorator(lv_obj_t* parent, uint32_t destroyAfterMs) : _place(_shy_default_place)
+ {
+     // Initialize Left Image
+     _left = std::make_unique<Image>(parent);
+     _left->setSrc(&decorator_shy);
+     _left->setAlign(LV_ALIGN_CENTER);
+-    _left->setPos(_shy_left_default_position.x, _shy_left_default_position.y);
++    _left->setPos(-_place.x, _place.y);
+     _left->setTransformPivot(_left->getWidth() / 2, _left->getHeight() / 2);
+     _left->setImageRecolorOpa(LV_OPA_COVER);
+     _left->setImageRecolor(_shy_default_color);
+@@ -32,7 +31,7 @@ ShyDecorator::ShyDecorator(lv_obj_t* parent, uint32_t destroyAfterMs)
+     _right = std::make_unique<Image>(parent);
+     _right->setSrc(&decorator_shy);
+     _right->setAlign(LV_ALIGN_CENTER);
+-    _right->setPos(_shy_right_default_position.x, _shy_right_default_position.y);
++    _right->setPos(_place.x, _place.y);
+     _right->setTransformPivot(_right->getWidth() / 2, _right->getHeight() / 2);
+     _right->setImageRecolorOpa(LV_OPA_COVER);
+     _right->setImageRecolor(_shy_default_color);
+@@ -62,13 +61,19 @@ void ShyDecorator::_update()
+ void ShyDecorator::setPosition(int x, int y)
+ {
+     if (_left) {
+-        _left->setPos(x + _shy_left_default_position.x, y + _shy_left_default_position.y);
++        _left->setPos(x - _place.x, y + _place.y);
+     }
+     if (_right) {
+-        _right->setPos(x + _shy_right_default_position.x, y + _shy_right_default_position.y);
++        _right->setPos(x + _place.x, y + _place.y);
+     }
+ }
+ 
++void ShyDecorator::setPlace(int x, int y)
++{
++    _place = Vector2i(x, y);
++    setPosition(0, 0);
++}
++
+ void ShyDecorator::setRotation(int rotation)
+ {
+     if (_left) {
+diff --git a/firmware/main/stackchan/avatar/skins/default/eyes.cpp b/firmware/main/stackchan/avatar/skins/default/eyes.cpp
+index 32c6c1f385c5336861649418266ecda010ed88ba..d750e5e00654ef87f9131d357fd2cd14805ba11f 100644
+--- a/firmware/main/stackchan/avatar/skins/default/eyes.cpp
++++ b/firmware/main/stackchan/avatar/skins/default/eyes.cpp
+@@ -116,6 +116,7 @@ void DefaultEyes::setEmotion(const Emotion& emotion)
+             apply_style(75, 0);
+             break;
+         case Emotion::Sleepy:
++        case Emotion::Tired:
+             apply_style(35, -50);
+             break;
+         default:
 diff --git a/firmware/main/stackchan/avatar/skins/saga/eye_art.cpp b/firmware/main/stackchan/avatar/skins/saga/eye_art.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..c2db6de462a7d2ec4fcb819aa6c0b9a7cb869e46
+index 0000000000000000000000000000000000000000..d36ad2ebde5151300aeafc0fac6eb150d4acdc21
 --- /dev/null
 +++ b/firmware/main/stackchan/avatar/skins/saga/eye_art.cpp
-@@ -0,0 +1,214 @@
+@@ -0,0 +1,361 @@
 +/* SPDX-License-Identifier: MIT */
 +#include "eye_art.h"
 +#include <algorithm>
@@ -824,12 +1030,13 @@ index 0000000000000000000000000000000000000000..c2db6de462a7d2ec4fcb819aa6c0b9a7
 +    {18, -11}, {18, 8}, {7, 15},
 +    {-5, 22}, {-20, 14}, {-17, 3},
 +}};
-+constexpr Contour kSleepy = {4, {
-+    {-15.5, 8},
-+    {-15.5, 5.8}, {-11, 5.7}, {-6, 5.6},
-+    {2, 5.4}, {14.5, 2.5}, {15.5, 5.7},
-+    {17, 10}, {9, 16}, {2, 16},
-+    {-6, 16.5}, {-15.5, 13}, {-15.5, 8},
++// Heavy lids that droop toward the outer corner.
++constexpr Contour kTired = {4, {
++    {-17, 13},
++    {-13, 9.5}, {-6, 7.5}, {1, 7.2},
++    {8, 7}, {13, 7}, {16, 9.5},
++    {17.5, 12.5}, {10, 16.5}, {1, 16.5},
++    {-8, 16.5}, {-15, 16}, {-17, 13},
 +}};
 +constexpr Contour kCurious = {4, {
 +    {-16, 0},
@@ -860,12 +1067,21 @@ index 0000000000000000000000000000000000000000..c2db6de462a7d2ec4fcb819aa6c0b9a7
 +    {18, -11}, {18, 6}, {7, 11.5},
 +    {-5, 18}, {-20, 12}, {-17, 3},
 +}};
-+constexpr Contour kSleepyGesture = {4, {
-+    {-17, 1},
-+    {-17, -1}, {-11, 6}, {-4, 8},
-+    {4, 11}, {12, 7}, {16, 3},
-+    {17, 7}, {10, 13}, {2, 14},
-+    {-7, 15}, {-15, 8}, {-17, 1},
++// Tired sinking: the upper lid comes down onto the lower one, which stays put.
++constexpr Contour kTiredShut = {4, {
++    {-17, 13},
++    {-13, 14}, {-6, 14.5}, {1, 14.2},
++    {8, 14}, {13, 13}, {16, 11.5},
++    {17.5, 12.5}, {10, 16.5}, {1, 16.5},
++    {-8, 16.5}, {-15, 16}, {-17, 13},
++}};
++// Asleep: a crescent that tapers evenly to both corners.
++constexpr Contour kShut = {4, {
++    {-17, 3},
++    {-13, 7}, {-7, 9.5}, {0, 9.5},
++    {7, 9.5}, {13, 7.5}, {16.5, 4},
++    {15, 10}, {9, 14.5}, {0, 14.5},
++    {-9, 14.5}, {-15, 10}, {-17, 3},
 +}};
 +
 +// clang-format on
@@ -880,13 +1096,31 @@ index 0000000000000000000000000000000000000000..c2db6de462a7d2ec4fcb819aa6c0b9a7
 +const Look& LookFor(Emotion mood, bool left)
 +{
 +    static constexpr Look looks[] = {
-+        {kNeutral, kNeutral, 60, 99, 1.2f, 0, 8.7f, 10}, {kHappy, kHappyGesture, 55, 98, 1, -5, 7.2f, 5.8f},
-+        {kAngry, kAngry, 52, 102, 4.5f, 1, 6.1f, 7.6f},  {kSad, kSadGesture, 59, 101, 2.8f, 6.4f, 9.3f, 10.2f},
-+        {kSquint, kSquint, 60, 99, 0, 0, 6.8f, 6.9f},    {kSleepy, kSleepyGesture, 59, 101, 0, 9.2f, 7.4f, 5.4f},
++        {kNeutral, kNeutral, 60, 99, 1.2f, 0, 10, 11.6f}, {kHappy, kHappyGesture, 55, 98, 1, -5, 7.2f, 5.8f},
++        {kAngry, kAngry, 52, 102, 4.5f, 1, 6.1f, 7.6f},   {kSad, kSadGesture, 59, 101, 2.8f, 6.4f, 9.3f, 10.2f},
++        {kSquint, kSquint, 60, 99, 0, 0, 6.8f, 6.9f},     {kTired, kShut, 59, 101, .5f, 9.5f, 7.2f, 6.2f},
++        {kTired, kTiredShut, 59, 101, .5f, 9.5f, 7.2f, 6.2f},
 +    };
 +    static constexpr Look curious = {kCurious, kCurious, 59, 94, 0, 0, 8.3f, 9.1f};
 +    if (mood == Emotion::Doubt && !left) return curious;
 +    return looks[static_cast<int>(mood)];
++}
++
++constexpr float kPi = 3.14159265f;
++
++bool Drowsy(Emotion mood)
++{
++    return mood == Emotion::Sleepy || mood == Emotion::Tired;
++}
++
++constexpr int kStepMs = 40;                                     // the eyes change at most 25 times a second
++constexpr int kCloseMs = 80, kOpenMs = 120, kReleaseMs = 160;  // a blink: shut by 80 ms, open again by 280 ms
++static_assert(kCloseMs <= kSwapMs && kSwapMs <= kOpenMs && kOpenMs + kReleaseMs == kCutMs);
++
++int32_t Steps(uint32_t ms)
++{
++    const auto t = static_cast<int32_t>(ms);  // negative for a look whose animation has not started
++    return t < 0 ? -1 : t / kStepMs * kStepMs;
 +}
 +
 +float Ease(float t)
@@ -895,9 +1129,54 @@ index 0000000000000000000000000000000000000000..c2db6de462a7d2ec4fcb819aa6c0b9a7
 +    return t * t * (3 - 2 * t);
 +}
 +
++float InverseEase(float y)
++{
++    return .5f - std::sin(std::asin(std::clamp(1 - 2 * y, -1.f, 1.f)) / 3);
++}
++
 +float Pulse(float t, int close, int reopen, int release)
 +{
 +    return Ease(t / close) * (1 - Ease((t - reopen) / release));
++}
++
++int Byte(float unit)
++{
++    return static_cast<int>(unit * 255 + .5f);
++}
++
++// Neutral's blinks: the gap after each, and whether it is a double. Uneven gaps read as alive where a steady
++// beat reads as a metronome. The pattern repeats every 84 s.
++struct Blink {
++    int gap;
++    bool twice;
++};
++constexpr Blink kBlinks[] = {{3520, false}, {6480, true},  {6960, false}, {5960, false}, {4920, false}, {5400, false},
++                             {4400, true},  {4880, false}, {3840, false}, {6800, false}, {3320, false}, {6280, false},
++                             {5240, false}, {5760, true},  {4720, false}, {5240, false}};
++constexpr int kTwiceMs    = 400;  // a double blink's second one starts this long after the first
++constexpr int kBlinkCycle = [] {
++    int sum = 0;
++    for (const Blink& blink : kBlinks) sum += blink.gap;
++    return sum;
++}();
++static_assert([] {
++    for (const Blink& blink : kBlinks)
++        if (blink.gap % kStepMs) return false;
++    return kTwiceMs % kStepMs == 0;
++}(), "blinks on whole frames all show the same frames");
++
++float NeutralBlink(int32_t t)
++{
++    if (t < 5200) return 0;
++    int phase = (t - 5200) % kBlinkCycle;
++    for (const Blink& blink : kBlinks) {
++        if (phase < blink.gap) {
++            const float twice = blink.twice ? Pulse(phase - kTwiceMs, kCloseMs, kOpenMs, kReleaseMs) : 0;
++            return std::max(Pulse(phase, kCloseMs, kOpenMs, kReleaseMs), twice);
++        }
++        phase -= blink.gap;
++    }
++    return 0;
 +}
 +
 +// One pixel of antialiasing at the ellipse edge. Clip the pupil and catchlight together to the lid.
@@ -907,44 +1186,115 @@ index 0000000000000000000000000000000000000000..c2db6de462a7d2ec4fcb819aa6c0b9a7
 +    return std::clamp(.5f + (1 - x * x - y * y) * std::min(rx, ry) * .5f, 0.f, 1.f);
 +}
 +
-+}  // namespace
++struct Motion {
++    float gesture = 0, blink = 0;
++    bool wander = false;  // the look moves the pupils itself
++    float gazeX = 0, gazeY = 0;
++};
 +
-+Frame Sample(Emotion mood, bool left, uint32_t elapsedMs, int weight, int gazeX, int gazeY)
++// What a look does by itself, t ms after it settled. Before that (t < 0) it rests.
++Motion Own(Emotion mood, bool left, int32_t t)
 +{
-+    if (mood == Emotion::Doubt) return {mood, left, 0, 0, 0, 0};
-+    const uint32_t t = elapsedMs / 40 * 40;
-+    float gesture    = 0;
-+    float blink      = 1.f - std::clamp(weight, 0, 100) / 100.f;
-+    if (mood == Emotion::Sleepy && t < 1520) {
-+        gesture = Pulse(static_cast<float>(t) - (left ? 0 : 115), 620, 850, 530);
-+    } else if (mood == Emotion::Happy && t < 600) {
-+        gesture = Pulse(t, 180, 255, 340);
-+    } else if (mood == Emotion::Sad && t < 720) {
-+        const float dt   = std::max(0.f, static_cast<float>(t) - (left ? 0 : 35));
-+        const float wave = std::sin(3.14159265f * dt / 245);
-+        gesture          = wave * wave * (1 - Ease((dt - 110) / 570));
-+    } else if (mood == Emotion::Neutral && t >= 5200) {
-+        const uint32_t phase = (t - 5200) % 5600;
-+        if (phase < 280) blink = std::max(blink, Pulse(phase, 80, 120, 160));
++    Motion m;
++    if (mood == Emotion::Doubt) {
++        // The pupils rest up and to the viewer's left, glance up, and come back. They blink as they set off.
++        constexpr Point kAside = {-6.7f, -4.8f}, kUp = {-1.5f, -6.2f};
++        const float phase = t < 0 ? 0 : t % 3600;
++        const float k     = Ease((phase - 1400) / 400) * (1 - Ease((phase - 2800) / 400));
++        m.wander          = true;
++        m.gazeX           = kAside.x + k * (kUp.x - kAside.x);
++        m.gazeY           = kAside.y + k * (kUp.y - kAside.y);
++        m.blink           = t < 0 ? 0 : Pulse(phase - 1400, kCloseMs, kOpenMs, kReleaseMs);
++        return m;
 +    }
-+    return {mood, left, static_cast<int>(gesture * 255 + .5f), static_cast<int>(blink * 255 + .5f), gazeX, gazeY};
++    if (t < 0) return m;
++    const float lag = left ? 0 : 115;  // the far lid trails
++    switch (mood) {
++        case Emotion::Neutral:
++            m.blink = NeutralBlink(t);
++            break;
++        case Emotion::Happy:
++            m.gesture = Pulse(t, 180, 255, 340);
++            break;
++        case Emotion::Sad: {
++            const float dt   = std::max(0.f, t - (left ? 0.f : 35.f));
++            const float wave = std::sin(3.14159265f * dt / 245);
++            m.gesture        = wave * wave * (1 - Ease((dt - 110) / 570));
++            break;
++        }
++        case Emotion::Tired:  // one slow blink; then every 7 s the lids sink most of the way and catch themselves
++            m.gesture = t < 5000 ? Pulse(t - lag, 620, 850, 530) : .62f * Pulse((t - 5000) % 7000 - lag, 1400, 1650, 220);
++            break;
++        case Emotion::Sleepy:  // the lids sink shut, then swell and settle with each breath
++            m.gesture = Ease((t - lag) / 900);
++            if (t > 1200) m.gesture -= .16f * (1 - std::cos(2 * kPi * (t - 1200) / 4200)) / 2;
++            break;
++        default:
++            break;
++    }
++    return m;
 +}
 +
-+Point Center(const Frame& frame)
++Point Place(Emotion mood, bool left)
 +{
-+    const Look& look = LookFor(frame.emotion, frame.left);
-+    return {160 + (frame.left ? -look.spacing : look.spacing),
-+            look.level + (frame.emotion == Emotion::Sleepy && frame.left ? 1 : 0)};
++    const Look& look = LookFor(mood, left);
++    return {160 + (left ? -look.spacing : look.spacing) * kScale,
++            120 + (look.level - 120) * kScale + (Drowsy(mood) && left ? 1 : 0)};
++}
++
++}  // namespace
++
++Timeline Settled(Emotion emotion, bool left, uint32_t start)
++{
++    return {emotion, emotion, start, start - kCutMs, Place(emotion, left)};
++}
++
++Timeline Change(const Timeline& line, Emotion emotion, bool left, uint32_t now)
++{
++    const bool swapped = Steps(now - line.cutStart) >= kSwapMs;
++    const Frame shown  = Sample(line, left, now);
++    // Start the close as far along as the lids already are. Round up so they never open first.
++    const float closed     = kCloseMs * InverseEase(shown.blink / 255.f) / kStepMs;
++    const uint32_t closing = static_cast<uint32_t>(std::ceil(closed - .01f)) * kStepMs;
++    return {shown.emotion, emotion, swapped ? line.cutStart + kCutMs : line.fromStart, now - closing,
++            Center(line, left, now)};
++}
++
++Frame Sample(const Timeline& line, bool left, uint32_t now, int weight, float gazeX, float gazeY)
++{
++    const int32_t since = Steps(now - line.cutStart);
++    Emotion mood        = line.to;
++    int32_t t           = since - kCutMs;
++    float cut           = 0;
++    if (since < kCutMs) {
++        cut = Pulse(since, kCloseMs, kOpenMs, kReleaseMs);
++        if (since < kSwapMs) {
++            mood = line.from;
++            t    = Steps(now - line.fromStart);
++        }
++    }
++    const Motion own  = Own(mood, left, t);
++    const float blink = std::max({cut, own.blink, 1.f - std::clamp(weight, 0, 100) / 100.f});
++    return {mood,   left, Byte(own.gesture), Byte(blink), own.wander ? own.gazeX : gazeX,
++            own.wander ? own.gazeY : gazeY};
++}
++
++Point Center(const Timeline& line, bool left, uint32_t now)
++{
++    const Point to = Place(line.to, left);
++    const float k  = Ease(static_cast<float>(Steps(now - line.cutStart)) / kCutMs);
++    return {line.place.x + k * (to.x - line.place.x), line.place.y + k * (to.y - line.place.y)};
 +}
 +
 +lipsync::Box Draw(const Frame& frame, uint8_t* pixels, int stride)
 +{
 +    const Look& look    = LookFor(frame.emotion, frame.left);
++    const bool drowsy   = Drowsy(frame.emotion);
 +    const float gesture = frame.gesture / 255.f, blink = frame.blink / 255.f;
 +    const float scale  = frame.emotion == Emotion::Sad ? .90f : 1.f;
-+    const float sx     = frame.left ? scale : -scale;
-+    const float sy     = frame.emotion == Emotion::Sleepy && frame.left ? .90f : scale;
-+    const float lift   = frame.emotion == Emotion::Happy ? -2.5f * gesture : 0;
++    const float sx     = (frame.left ? scale : -scale) * kScale;
++    const float sy     = (drowsy && frame.left ? .90f : scale) * kScale;
++    const float lift   = (frame.emotion == Emotion::Happy ? -2.5f * gesture : 0) * kScale;
 +    const float origin = kTile / 2;
 +
 +    Point knots[16];
@@ -968,14 +1318,17 @@ index 0000000000000000000000000000000000000000..c2db6de462a7d2ec4fcb819aa6c0b9a7
 +            outline[count++] = {origin + sx * x, origin + sy * y + lift};
 +        }
 +    }
-+    const auto box      = lipsync::Fill(outline, count, pixels, stride, kTile);
-+    const bool thinking = frame.emotion == Emotion::Doubt;
-+    const float travel  = frame.emotion == Emotion::Happy ? 4 : frame.emotion == Emotion::Sleepy ? -4 : 0;
-+    const float px      = origin + sx * look.pupilX + (thinking ? -6.7f : frame.gazeX);
-+    const float py      = origin + sy * (look.pupilY + travel * gesture) + lift + (thinking ? -4.8f : frame.gazeY);
-+    const float rx = scale * look.rx, ry = sy * look.ry;
-+    const float glint      = scale * (frame.emotion == Emotion::Sleepy ? 1.35f : 1.9f);
-+    const float visibility = 1 - Ease((blink - .7f) / .3f);
++    const auto box = lipsync::Fill(outline, count, pixels, stride, kTile);
++    if (frame.emotion == Emotion::Happy) return box;  // clean ^ ^ arcs: a pupil would nick their tops
++    const float travel = drowsy ? -4 : 0;
++    const float px     = origin + sx * look.pupilX + frame.gazeX * kScale;
++    const float py     = origin + sy * (look.pupilY + travel * gesture) + lift + frame.gazeY * kScale;
++    const float rx = scale * look.rx * kScale, ry = sy * look.ry;
++    const float glint = scale * (drowsy ? 1.35f : 1.9f) * kScale;
++    // Asleep, the pupil goes as the lids sink, before they are low enough for a breath to bring it back.
++    // Elsewhere a gesture never closes the lids, so only a blink hides it.
++    const float visibility = frame.emotion == Emotion::Sleepy ? 1 - Ease((std::max(blink, gesture) - .5f) / .3f)
++                                                              : 1 - Ease((blink - .7f) / .3f);
 +    if (visibility > 0) {
 +        for (int y = box.top; y < box.bottom; ++y) {
 +            for (int x = box.left; x < box.right; ++x) {
@@ -994,10 +1347,10 @@ index 0000000000000000000000000000000000000000..c2db6de462a7d2ec4fcb819aa6c0b9a7
 +}  // namespace stackchan::avatar::eye
 diff --git a/firmware/main/stackchan/avatar/skins/saga/eye_art.h b/firmware/main/stackchan/avatar/skins/saga/eye_art.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..4e0f33b0e591fc741d0b7994e0404ed277ee09ba
+index 0000000000000000000000000000000000000000..3997f55fb0849cbceef2d67de25bfdc31b3906e3
 --- /dev/null
 +++ b/firmware/main/stackchan/avatar/skins/saga/eye_art.h
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,49 @@
 +/* SPDX-License-Identifier: MIT */
 +#pragma once
 +
@@ -1006,13 +1359,26 @@ index 0000000000000000000000000000000000000000..4e0f33b0e591fc741d0b7994e0404ed2
 +
 +namespace stackchan::avatar::eye {
 +
-+constexpr int kTile = 48;
++constexpr float kScale = 1.2f;  // the whole face's size, about the screen's centre: eyes, mouth and decorators
++constexpr int kTile    = 56;    // an eye reaches 27 pixels from its centre at this scale
++
++// A change of emotion shuts the lids on the old look, swaps looks while they are shut, and reopens on the new one,
++// so no outline ever jumps. The new look's own animation starts once the lids are open.
++constexpr int kSwapMs = 100, kCutMs = 280;
++
++// One eye's looks, in milliseconds on a single clock.
++struct Timeline {
++    Emotion from, to;
++    uint32_t fromStart;    // when from's own animation began
++    uint32_t cutStart;     // when the change to `to` began
++    lipsync::Point place;  // the eye's centre when the change began; it glides from here to `to`'s place
++};
 +
 +struct Frame {
-+    Emotion emotion;
++    Emotion emotion;  // the look being drawn
 +    bool left;
 +    int gesture, blink;  // 0..255
-+    int gazeX, gazeY;    // pupil offset in screen pixels
++    float gazeX, gazeY;  // pupil offset, in pixels before the face is scaled
 +
 +    bool operator==(const Frame& other) const
 +    {
@@ -1021,23 +1387,30 @@ index 0000000000000000000000000000000000000000..4e0f33b0e591fc741d0b7994e0404ed2
 +    }
 +};
 +
-+// Elapsed time drives Neutral's idle blink or the selected expression's one-time gesture.
-+Frame Sample(Emotion emotion, bool left, uint32_t elapsedMs, int weight = 100, int gazeX = 0, int gazeY = 0);
-+lipsync::Point Center(const Frame& frame);
++// Resting on emotion, whose own animation starts at start.
++Timeline Settled(Emotion emotion, bool left, uint32_t start);
++// The timeline after emotion is asked for at now. Lids that are already partly shut close on from there.
++Timeline Change(const Timeline& line, Emotion emotion, bool left, uint32_t now);
++
++// weight 0 shuts the lids. The gaze moves the pupils, except while thinking: then they wander on their own.
++Frame Sample(const Timeline& line, bool left, uint32_t now, int weight = 100, float gazeX = 0, float gazeY = 0);
++// The eye's centre on the 320 x 240 screen.
++lipsync::Point Center(const Timeline& line, bool left, uint32_t now);
 +// Clear the previous footprint before drawing into the tile.
 +lipsync::Box Draw(const Frame& frame, uint8_t* pixels, int stride);
 +
 +}  // namespace stackchan::avatar::eye
 diff --git a/firmware/main/stackchan/avatar/skins/saga/saga.cpp b/firmware/main/stackchan/avatar/skins/saga/saga.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..059b48d069d3525c3801c944baef391a10e35a61
+index 0000000000000000000000000000000000000000..01bfff0b89e5949473edd91304e68e838eebeb13
 --- /dev/null
 +++ b/firmware/main/stackchan/avatar/skins/saga/saga.cpp
-@@ -0,0 +1,232 @@
+@@ -0,0 +1,252 @@
 +/*
 + * SPDX-License-Identifier: MIT
 + */
 +#include "saga.h"
++#include "../../decorators/decorators.h"
 +#include <esp_timer.h>
 +#include <algorithm>
 +#include <cmath>
@@ -1052,14 +1425,18 @@ index 0000000000000000000000000000000000000000..059b48d069d3525c3801c944baef391a
 +
 +const lv_color_t kAmber = lv_color_hex(0xFFC24A);
 +const lv_color_t kBlack = lv_color_black();
++// Warm accents for the stock decorators: the heart stands out; the blush stays darker than the face's lines.
++const lv_color_t kEmber = lv_color_hex(0xFF7A2E);
++const lv_color_t kRust  = lv_color_hex(0xA8461C);
 +
 +constexpr int kFaceWidth = 320, kFaceHeight = 240;
 +
 +constexpr int kReach = 16;  // pixels a feature moves at position 100
 +
-+// Mouth: its picture, and where the middle of a neutral mouth sits in it.
-+constexpr int kMouthLeft = 104, kMouthTop = 116, kMouthWidth = 112, kMouthHeight = 72;
-+constexpr Point kMouthCentre = {56, 30};  // (160, 146) on the face
++// Mouth: its picture, and where the middle of a neutral mouth sits in it, 26 art pixels below the screen's centre.
++// The picture holds every pose in every mood, tilted 10 degrees either way.
++constexpr int kMouthLeft = 96, kMouthTop = 116, kMouthWidth = 128, kMouthHeight = 72;
++constexpr Point kMouthCentre = {160 - kMouthLeft, 120 + 26 * eye::kScale - kMouthTop};
 +
 +constexpr int kOpenWeight = 30;      // without poses, a mouth this heavy is open
 +constexpr float kMaxTilt  = 10;
@@ -1105,6 +1482,21 @@ index 0000000000000000000000000000000000000000..059b48d069d3525c3801c944baef391a
 +        mouth().setRotation(0);
 +    }
 +    Avatar::setEmotion(emotion);
++}
++
++// Places are from the screen's centre, fitted to the neutral eyes at (±72, -25).
++void SagaAvatar::dress(Decorator& decorator)
++{
++    if (auto* heart = dynamic_cast<HeartDecorator*>(&decorator)) {
++        heart->setColor(kEmber);
++        heart->setPosition(110, -70);  // above and outside the right eye
++    } else if (auto* blush = dynamic_cast<ShyDecorator*>(&decorator)) {
++        blush->setColor(kRust);
++        blush->setPlace(89, 14);  // below and outside each eye, clear of the smile
++    } else if (auto* dizzy = dynamic_cast<DizzyDecorator*>(&decorator)) {
++        dizzy->setColor(kAmber);
++        dizzy->setPlace(72, -25);  // over the eyes, which hide while it spins
++    }
 +}
 +
 +Container* SagaAvatar::getPanel() const
@@ -1260,7 +1652,7 @@ index 0000000000000000000000000000000000000000..059b48d069d3525c3801c944baef391a
 +{
 +    const Box before = _box;
 +    _layer.clear(before);
-+    MouthOutline(pose, kMouthCentre, _outline);
++    MouthOutline(pose, kMouthCentre, _outline, eye::kScale);
 +    _box   = Fill(_outline, kMouthPoints, _layer.pixels(), _layer.stride(), kMouthHeight);
 +    _drawn = pose;
 +    _layer.redraw(before);
@@ -1268,10 +1660,10 @@ index 0000000000000000000000000000000000000000..059b48d069d3525c3801c944baef391a
 +}
 diff --git a/firmware/main/stackchan/avatar/skins/saga/saga.h b/firmware/main/stackchan/avatar/skins/saga/saga.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..74a4fa5dca28e68874dc664e206d848637fb33aa
+index 0000000000000000000000000000000000000000..834bd98b88afaea259755f34892b4d1d2b03b298
 --- /dev/null
 +++ b/firmware/main/stackchan/avatar/skins/saga/saga.h
-@@ -0,0 +1,93 @@
+@@ -0,0 +1,94 @@
 +/*
 + * Saga's honey-amber face for AI.AGENT.
 + *
@@ -1290,6 +1682,8 @@ index 0000000000000000000000000000000000000000..74a4fa5dca28e68874dc664e206d8486
 +    uitk::lvgl_cpp::Container* getPanel() const;
 +
 +private:
++    void dress(Decorator& decorator) override;
++
 +    std::unique_ptr<uitk::lvgl_cpp::Container> _pannel;
 +};
 +
@@ -1321,15 +1715,14 @@ index 0000000000000000000000000000000000000000..74a4fa5dca28e68874dc664e206d8486
 +public:
 +    SagaEye(lv_obj_t* parent, bool left, uint32_t now);
 +    void setEmotion(const Emotion& emotion) override;
-+    Emotion getEmotion() const override { return _emotion; }
++    Emotion getEmotion() const override { return _line.to; }
 +    void setVisible(bool visible) override;
 +    void _update() override;
 +
 +private:
 +    SagaLayer _layer;
 +    bool _left;
-+    Emotion _emotion = Emotion::Neutral;
-+    uint32_t _entered;
++    eye::Timeline _line;
 +    eye::Frame _drawn{};
 +    bool _dirty = true;
 +    lipsync::Box _box{};
@@ -1367,18 +1760,29 @@ index 0000000000000000000000000000000000000000..74a4fa5dca28e68874dc664e206d8486
 +}  // namespace stackchan::avatar
 diff --git a/firmware/main/stackchan/avatar/skins/saga/saga_eye.cpp b/firmware/main/stackchan/avatar/skins/saga/saga_eye.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..029c14483b7e1571e917717a4980175e3b0093fe
+index 0000000000000000000000000000000000000000..fb584dbe19a802709d2371ea1ebeb30bcd43d656
 --- /dev/null
 +++ b/firmware/main/stackchan/avatar/skins/saga/saga_eye.cpp
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,70 @@
 +/* SPDX-License-Identifier: MIT */
 +#include "saga.h"
 +#include <esp_timer.h>
 +
 +namespace stackchan::avatar {
 +
++namespace {
++
++uint32_t Millis()
++{
++    return static_cast<uint32_t>(esp_timer_get_time() / 1000);
++}
++
++}  // namespace
++
 +SagaEye::SagaEye(lv_obj_t* parent, bool left, uint32_t now)
-+    : _layer(parent, 160 - eye::kTile / 2, 120 - eye::kTile / 2, eye::kTile, eye::kTile), _left(left), _entered(now)
++    : _layer(parent, 160 - eye::kTile / 2, 120 - eye::kTile / 2, eye::kTile, eye::kTile),
++      _left(left),
++      _line(eye::Settled(Emotion::Neutral, left, now))
 +{
 +    _weight = 100;
 +    _update();
@@ -1386,9 +1790,8 @@ index 0000000000000000000000000000000000000000..029c14483b7e1571e917717a4980175e
 +
 +void SagaEye::setEmotion(const Emotion& emotion)
 +{
-+    if (getIgnoreEmotion() || emotion == _emotion) return;
-+    _emotion = emotion;
-+    _entered = esp_timer_get_time() / 1000;
++    if (getIgnoreEmotion() || emotion == _line.to) return;
++    _line = eye::Change(_line, emotion, _left, Millis());
 +    _update();
 +}
 +
@@ -1402,10 +1805,10 @@ index 0000000000000000000000000000000000000000..029c14483b7e1571e917717a4980175e
 +void SagaEye::_update()
 +{
 +    if (!_visible) return;
-+    const uint32_t now = esp_timer_get_time() / 1000;
-+    const auto frame   = eye::Sample(_emotion, _left, now - _entered, _weight, _position.x / 25, _position.y / 25);
-+    const bool held    = _emotion == Emotion::Doubt;
-+    const auto center  = eye::Center(frame);
++    const uint32_t now = Millis();
++    const auto frame   = eye::Sample(_line, _left, now, _weight, _position.x / 25, _position.y / 25);
++    const bool held    = frame.emotion == Emotion::Doubt;  // thinking keeps its own gaze and size
++    const auto center  = eye::Center(_line, _left, now);
 +    const int x        = static_cast<int>(center.x) - 160 + (held ? 0 : _position.x * 16 / 100);
 +    const int y        = static_cast<int>(center.y) - 120 + (held ? 0 : _position.y * 16 / 100);
 +    if (x != _x || y != _y) {
@@ -1433,10 +1836,10 @@ index 0000000000000000000000000000000000000000..029c14483b7e1571e917717a4980175e
 +}  // namespace stackchan::avatar
 diff --git a/firmware/main/stackchan/lipsync/face.cpp b/firmware/main/stackchan/lipsync/face.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..350832c3487e430e2f8b149e61f181878bd701c6
+index 0000000000000000000000000000000000000000..7d39a3a064a60a8357b3fcafa4903d5f0a09f1c4
 --- /dev/null
 +++ b/firmware/main/stackchan/lipsync/face.cpp
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,173 @@
 +/*
 + * SPDX-License-Identifier: MIT
 + */
@@ -1470,12 +1873,13 @@ index 0000000000000000000000000000000000000000..350832c3487e430e2f8b149e61f18187
 +    float bend, tilt, widen, x, y;
 +};
 +constexpr Look kLooks[] = {
-+    {0, 0, 0, 0, 0},      // Neutral
++    {0, 0, -18, 0, 0},    // Neutral: short and level; a lift at the corners looked worse on the robot
 +    {12, 0, 5, 0, -1},    // Happy: a smile
-+    {-2, 0, -6, 0, -1},   // Angry: pressed
++    {-6, 0, -16, 0, 0},   // Angry: short, with the corners turned down to match the eyes
 +    {-10, 0, -4, 0, 2},   // Sad: a frown
 +    {-1, 1, -24, -6, 1},  // Doubt: short, off to one side, a little askew
-+    {0, 0, -12, 0, 3},    // Sleepy: small and low
++    {0, 0, -12, 0, 3},    // Sleepy (asleep): small and low
++    {0, 0, -12, 0, 3},    // Tired: the same
 +};
 +
 +constexpr float MouthPose::* kParts[] = {&MouthPose::width, &MouthPose::height, &MouthPose::shoulder,
@@ -1515,16 +1919,16 @@ index 0000000000000000000000000000000000000000..350832c3487e430e2f8b149e61f18187
 +    return _pose;
 +}
 +
-+void MouthOutline(const MouthPose& pose, Point centre, Point* points)
++void MouthOutline(const MouthPose& pose, Point centre, Point* points, float scale)
 +{
 +    constexpr int kKnots = kMouthPoints / 2;
 +    const float shoulder = std::clamp(pose.shoulder, 0.0f, 0.97f);
 +    const float turn = pose.tilt * kPi / 180, cosine = std::cos(turn), sine = std::sin(turn);
 +    const auto knot = [&](int i) -> Point {
 +        const float angle = 2 * kPi * i / kKnots, u = std::cos(angle), v = std::sin(angle);
-+        const float x = pose.width / 2 * u * (1 - pose.taper * v);
-+        const float y = pose.height / 2 * v / std::sqrt(1 - shoulder * u * u) + pose.bend * (0.45f - u * u);
-+        return {centre.x + pose.x + x * cosine - y * sine, centre.y + pose.y + x * sine + y * cosine};
++        const float x = scale * pose.width / 2 * u * (1 - pose.taper * v);
++        const float y = scale * (pose.height / 2 * v / std::sqrt(1 - shoulder * u * u) + pose.bend * (0.45f - u * u));
++        return {centre.x + scale * pose.x + x * cosine - y * sine, centre.y + scale * pose.y + x * sine + y * cosine};
 +    };
 +    // A smooth curve that the knots pull on: it runs through the middle of each side.
 +    Point before = knot(kKnots - 1), at = knot(0);
@@ -1611,7 +2015,7 @@ index 0000000000000000000000000000000000000000..350832c3487e430e2f8b149e61f18187
 +}  // namespace stackchan::lipsync
 diff --git a/firmware/main/stackchan/lipsync/face.h b/firmware/main/stackchan/lipsync/face.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..4068282efd804f6485bce5b3780562e3ff1df949
+index 0000000000000000000000000000000000000000..2e252047debf4a2b45bfff69826d9724ee7b555e
 --- /dev/null
 +++ b/firmware/main/stackchan/lipsync/face.h
 @@ -0,0 +1,66 @@
@@ -1626,13 +2030,13 @@ index 0000000000000000000000000000000000000000..4068282efd804f6485bce5b3780562e3
 +
 +namespace stackchan::lipsync {
 +
-+enum class Mood : uint8_t { Neutral, Happy, Angry, Sad, Doubt, Sleepy };
++enum class Mood : uint8_t { Neutral, Happy, Angry, Sad, Doubt, Sleepy, Tired };  // in avatar::Emotion's order
 +
 +struct Point {
 +    float x, y;
 +};
 +
-+// The mouth's outline, in pixels on the 320 x 240 screen.
++// The mouth's outline, in pixels on the 320 x 240 screen before MouthOutline scales it.
 +struct MouthPose {
 +    float width, height;
 +    float shoulder;  // 0 is an ellipse; toward 1 the sides fill out into a bar
@@ -1666,8 +2070,8 @@ index 0000000000000000000000000000000000000000..4068282efd804f6485bce5b3780562e3
 +inline constexpr int kMouthPoints = 96;
 +inline constexpr int kStrokePoints = 30;
 +
-+// The mouth's outline around centre: kMouthPoints points.
-+void MouthOutline(const MouthPose& pose, Point centre, Point* points);
++// The mouth's outline around centre: kMouthPoints points. scale sizes the pose, and its offset, for a bigger face.
++void MouthOutline(const MouthPose& pose, Point centre, Point* points, float scale = 1);
 +
 +// The outline of a curved stroke with round ends, from one point to another past a control point:
 +// kStrokePoints points.
@@ -3887,10 +4291,10 @@ index 0000000000000000000000000000000000000000..484fc6ebd5ae219a549d77e1940f0ae2
 +}
 diff --git a/firmware/tests/lipsync_test.cpp b/firmware/tests/lipsync_test.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..1aa77ff5c581805754d4e716721bc86aeda2d8c1
+index 0000000000000000000000000000000000000000..f7765e05f4ae1b4f5a831e3c3a4116e5dc287901
 --- /dev/null
 +++ b/firmware/tests/lipsync_test.cpp
-@@ -0,0 +1,262 @@
+@@ -0,0 +1,267 @@
 +/*
 + * SPDX-License-Identifier: MIT
 + */
@@ -4017,7 +4421,7 @@ index 0000000000000000000000000000000000000000..1aa77ff5c581805754d4e716721bc86a
 +void testGoals()
 +{
 +    const MouthPose closed = MouthGoal(Viseme::Closed, Mood::Neutral);
-+    expectNear(closed.width, 76, 0, "closed width");
++    expectNear(closed.width, 58, 0, "closed width");
 +    expectNear(closed.height, 4, 0, "closed height");
 +    expectNear(closed.bend, 0, 0, "closed bend");
 +
@@ -4067,12 +4471,14 @@ index 0000000000000000000000000000000000000000..1aa77ff5c581805754d4e716721bc86a
 +
 +void testFill()
 +{
-+    constexpr int kWidth = 112, kHeight = 72, kGuard = 3 * kWidth;
-+    constexpr Point kCentre = {56, 30};
++    // SagaMouth's picture in skins/saga/saga.cpp, and the face's scale.
++    constexpr int kWidth = 128, kHeight = 72, kGuard = 3 * kWidth;
++    constexpr Point kCentre = {64, 35.2f};
++    constexpr float kScale  = 1.2f;
 +    Point outline[kMouthPoints];
-+    const auto render = [&](const MouthPose& pose, Point centre, Box& box) {
++    const auto render = [&](const MouthPose& pose, Point centre, Box& box, float scale = 1) {
 +        std::vector<uint8_t> image(kGuard + kWidth * kHeight + kGuard, 0);
-+        MouthOutline(pose, centre, outline);
++        MouthOutline(pose, centre, outline, scale);
 +        box = Fill(outline, kMouthPoints, image.data() + kGuard, kWidth, kHeight);
 +        for (int i = 0; i < kGuard; i++) {
 +            expect(image[i] == 0 && image[image.size() - 1 - i] == 0, "nothing outside the picture");
@@ -4087,8 +4493,9 @@ index 0000000000000000000000000000000000000000..1aa77ff5c581805754d4e716721bc86a
 +
 +    Box box;
 +    const MouthPose ah = MouthGoal(Viseme::AH, Mood::Neutral);
-+    const auto open  = render(ah, kCentre, box);
-+    expect(box.left >= 56 - 28 && box.right <= 56 + 28 && box.top >= 30 - 18 && box.bottom <= 30 + 18,
++    const Point middle = {64, 30};  // on a pixel, so the open mouth is symmetric
++    const auto open    = render(ah, middle, box);
++    expect(box.left >= 64 - 28 && box.right <= 64 + 28 && box.top >= 30 - 18 && box.bottom <= 30 + 18,
 +           "the open mouth is where its pose says");
 +    expect(ink(open) > 0.7f * ah.width * ah.height && ink(open) < ah.width * ah.height, "the open mouth is filled");
 +    for (int y = 0; y < kHeight; y++) {
@@ -4098,21 +4505,23 @@ index 0000000000000000000000000000000000000000..1aa77ff5c581805754d4e716721bc86a
 +            expect(std::abs(open[y * kWidth + x] - open[y * kWidth + kWidth - 1 - x]) <= 2, "left matches right");
 +        }
 +    }
-+    expect(open[30 * kWidth + 56] == 255, "solid in the middle");
++    expect(open[30 * kWidth + 64] == 255, "solid in the middle");
 +    expect(std::abs(box.top + box.bottom - 2 * 30) <= 1, "opens as far up as down");
 +
-+    // The closed mouth is a bar 76 by 4 with round ends.
-+    const auto closed = render(MouthGoal(Viseme::Closed, Mood::Neutral), kCentre, box);
-+    expectNear(ink(closed), 76 * 4, 76 * 4 * 0.1f, "closed mouth area");
++    // The closed mouth is a bar with round ends; the face's scale makes it 1.2 times as long and thick.
++    const MouthPose bar = MouthGoal(Viseme::Closed, Mood::Neutral);
++    const auto closed   = render(bar, middle, box);
++    expectNear(ink(closed), bar.width * 4, bar.width * 4 * 0.1f, "closed mouth area");
 +    expect(box.bottom - box.top <= 5, "closed mouth height");
++    expectNear(ink(render(bar, middle, box, kScale)), ink(closed) * kScale * kScale, ink(closed) * 0.1f, "scaled");
 +
-+    // Every pose in every mood fits the picture, tilted as far as the face tilts it.
-+    for (int mood = 0; mood < 6; mood++) {
++    // Every pose in every mood fits the picture at the face's scale, tilted as far as the face tilts it.
++    for (int mood = 0; mood <= static_cast<int>(Mood::Tired); mood++) {
 +        for (int viseme = 0; viseme < kVisemes; viseme++) {
 +            for (float tilt : {-10.0f, 10.0f}) {
 +                MouthPose pose = MouthGoal(static_cast<Viseme>(viseme), static_cast<Mood>(mood));
 +                pose.tilt += tilt;
-+                render(pose, kCentre, box);
++                render(pose, kCentre, box, kScale);
 +                expect(box.left > 0 && box.top > 0 && box.right < kWidth && box.bottom < kHeight, "poses fit");
 +            }
 +        }
@@ -4155,14 +4564,15 @@ index 0000000000000000000000000000000000000000..1aa77ff5c581805754d4e716721bc86a
 +}
 diff --git a/firmware/tests/saga_eye_test.cpp b/firmware/tests/saga_eye_test.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..46ae9f22cea4930ac400dd0afdc841d0933e4969
+index 0000000000000000000000000000000000000000..02e880c5b7b2bea0629029daa17f4ffbcec0bcc2
 --- /dev/null
 +++ b/firmware/tests/saga_eye_test.cpp
-@@ -0,0 +1,83 @@
+@@ -0,0 +1,190 @@
 +/* SPDX-License-Identifier: MIT */
 +#include <stackchan/avatar/skins/saga/eye_art.h>
 +#include <algorithm>
 +#include <array>
++#include <cmath>
 +#include <cstdlib>
 +#include <iostream>
 +#include <set>
@@ -4191,65 +4601,173 @@ index 0000000000000000000000000000000000000000..46ae9f22cea4930ac400dd0afdc841d0
 +    return image;
 +}
 +
++constexpr Emotion kAll[] = {Emotion::Neutral, Emotion::Happy,  Emotion::Angry, Emotion::Sad,
++                            Emotion::Doubt,   Emotion::Sleepy, Emotion::Tired};
++
++// A look that has rested since 0 ms, sampled at ms.
++Frame At(Emotion mood, bool left, uint32_t ms, int weight = 100, float gazeX = 0, float gazeY = 0)
++{
++    return Sample(Settled(mood, left, 0), left, ms, weight, gazeX, gazeY);
++}
++
++// Follows one eye through a change of look, 40 ms at a time, and checks that nothing jumps.
++struct Watch {
++    bool left;
++    Timeline line;
++    Frame frame;
++    stackchan::lipsync::Point center;
++
++    Watch(Emotion mood, bool left, uint32_t now)
++        : left(left), line(Settled(mood, left, 0)), frame(Sample(line, left, now)), center(Center(line, left, now))
++    {
++    }
++
++    void change(Emotion mood, uint32_t now)
++    {
++        line = Change(line, mood, left, now);
++        step(now);
++    }
++
++    void step(uint32_t now)
++    {
++        const Frame next = Sample(line, left, now);
++        const auto at    = Center(line, left, now);
++        Check(next.emotion == frame.emotion || (next.blink == 255 && frame.blink == 255),
++              "looks swap only while the lids are shut");
++        Check(std::abs(next.blink - frame.blink) <= 128, "lids move at most halfway in a step");
++        Check(std::hypot(at.x - center.x, at.y - center.y) <= 3, "eyes glide to their new place");
++        frame  = next;
++        center = at;
++    }
++};
++
++void TestChanges()
++{
++    for (auto from : kAll) {
++        for (auto to : kAll) {
++            if (from == to) continue;
++            for (bool left : {false, true}) {
++                // The from-look mid-blink or mid-glance must close from where its lids are.
++                for (uint32_t at : {3000u, 1440u, 1560u, 5240u, 5360u}) {
++                    Watch eye(from, left, at);
++                    eye.change(to, at);
++                    for (uint32_t now = at + 40; now <= at + 600; now += 40) eye.step(now);
++                    Check(eye.frame.emotion == to, "the new look shows");
++                    const uint32_t open = eye.line.cutStart + kCutMs;
++                    const auto settled  = Settled(to, left, open);
++                    for (uint32_t now : {open, open + 1000})
++                        Check(Sample(eye.line, left, now) == Sample(settled, left, now) &&
++                                  Center(eye.line, left, now).x == Center(settled, left, now).x,
++                              "the new look starts its own animation, in its own place, once open");
++                }
++                // A third look interrupts at every point of the change.
++                for (auto next : kAll) {
++                    for (uint32_t after = 0; after <= kCutMs; after += 40) {
++                        Watch eye(from, left, 3000);
++                        eye.change(to, 3000);
++                        for (uint32_t now = 3040; now <= 3000 + after; now += 40) eye.step(now);
++                        const int shut = eye.frame.blink;
++                        if (next != to) eye.change(next, 3000 + after);
++                        Check(eye.frame.blink >= shut, "an interrupted change never reopens the lids first");
++                        for (uint32_t now = 3040 + after; now <= 3600 + after; now += 40) eye.step(now);
++                    }
++                }
++            }
++        }
++    }
++}
++
 +}  // namespace
 +
 +int main()
 +{
 +    std::set<Image> resting;
-+    for (auto mood :
-+         {Emotion::Neutral, Emotion::Happy, Emotion::Angry, Emotion::Sad, Emotion::Doubt, Emotion::Sleepy}) {
-+        const auto rest = Sample(mood, true, 0);
-+        resting.insert(Render(rest));
-+        Check(Sample(mood, true, 1800) == rest, "entry gesture must settle");
++    for (auto mood : kAll) {
++        resting.insert(Render(At(mood, true, 3000)));
++        if (mood != Emotion::Doubt && mood != Emotion::Sleepy)
++            Check(At(mood, true, 1800) == At(mood, true, 3000), "entry gesture must settle");
 +        for (uint32_t ms = 0; ms <= 6800; ms += 40) {
-+            Render(Sample(mood, false, ms));
-+            Render(Sample(mood, true, ms));
++            Render(At(mood, false, ms));
++            Render(At(mood, true, ms));
 +        }
 +    }
-+    Check(resting.size() == 6, "all six poses must be distinct without the mouth");
-+    const auto happy = Sample(Emotion::Happy, true, 200);
-+    Check(happy.gesture == 255 && Render(happy) != Render(Sample(Emotion::Happy, true, 0)), "smiling squint");
-+    const auto left = Sample(Emotion::Sleepy, true, 320), right = Sample(Emotion::Sleepy, false, 320);
-+    Check(left.gesture > right.gesture && right.gesture > 0, "sleepy eyelids stagger");
-+    const auto sad = Sample(Emotion::Sad, true, 120);
-+    Check(
-+        sad.gesture > Sample(Emotion::Sad, true, 360).gesture && sad.gesture > Sample(Emotion::Sad, false, 120).gesture,
-+        "quiver decays and the far lid trails");
-+    const auto still = Render(Sample(Emotion::Sad, true, 0)), quiver = Render(sad);
++    Check(resting.size() == 7, "all seven poses must be distinct without the mouth");
++    const auto happy = At(Emotion::Happy, true, 200);
++    Check(happy.gesture == 255 && Render(happy) != Render(At(Emotion::Happy, true, 0)), "smiling squint");
++    const auto left = At(Emotion::Tired, true, 320), right = At(Emotion::Tired, false, 320);
++    Check(left.gesture > right.gesture && right.gesture > 0, "tired eyelids stagger");
++    const auto sad = At(Emotion::Sad, true, 120);
++    Check(sad.gesture > At(Emotion::Sad, true, 360).gesture && sad.gesture > At(Emotion::Sad, false, 120).gesture,
++          "quiver decays and the far lid trails");
++    const auto still = Render(At(Emotion::Sad, true, 0)), quiver = Render(sad);
 +    Check(still != quiver && std::equal(still.begin(), still.begin() + kTile * 15, quiver.begin(),
-+                                         [](int a, int b) { return std::abs(a-b) <= 20; }),
++                                         [](int a, int b) { return std::abs(a - b) <= 20; }),
 +          "sad lower lid quivers, top of eye stays still");
 +    for (bool leftEye : {false, true}) {
-+        const auto open = Sample(Emotion::Neutral, leftEye, 0);
-+        for (uint32_t onset : {5200u, 10800u}) {
-+            Check(Sample(Emotion::Neutral, leftEye, onset) == open, "neutral starts each blink open");
-+            Check(Sample(Emotion::Neutral, leftEye, onset + 40).blink > 0 &&
-+                      Sample(Emotion::Neutral, leftEye, onset + 80).blink == 255, "neutral blink eases shut");
-+            Check(Sample(Emotion::Neutral, leftEye, onset + 280) == open, "neutral blink reopens");
++        const auto open = At(Emotion::Neutral, leftEye, 0);
++        // The first gaps are 3.52 s and 6.48 s, the second blink is a double, and the pattern repeats after 83.72 s.
++        for (uint32_t onset : {5200u, 8720u, 15200u, 88920u, 92440u}) {
++            Check(At(Emotion::Neutral, leftEye, onset) == open, "neutral starts each blink open");
++            Check(At(Emotion::Neutral, leftEye, onset + 40).blink > 0 &&
++                      At(Emotion::Neutral, leftEye, onset + 80).blink == 255,
++                  "neutral blink eases shut");
++            Check(At(Emotion::Neutral, leftEye, onset + 280) == open, "neutral blink reopens");
 +        }
-+        for (auto mood : {Emotion::Happy, Emotion::Angry, Emotion::Sad, Emotion::Doubt, Emotion::Sleepy}) {
-+            const auto rest = Sample(mood, leftEye, 0);
-+            for (uint32_t ms = 1520; ms <= 20000; ms += 40)
-+                Check(Sample(mood, leftEye, ms) == rest, "non-neutral eyes hold after entry");
++        for (uint32_t ms = 9000; ms < 15200; ms += 40) {
++            const bool second = ms > 9120 && ms < 9400;  // the double's second blink, 400 ms after the first
++            Check((At(Emotion::Neutral, leftEye, ms).blink > 0) == second, "a double blink, then a long gap");
 +        }
-+        const auto thinking = Sample(Emotion::Doubt, leftEye, 0);
-+        Check(Sample(Emotion::Doubt, leftEye, 5280, 0, 4, 4) == thinking, "thinking ignores blink and idle gaze");
++        for (auto mood : {Emotion::Happy, Emotion::Angry, Emotion::Sad, Emotion::Tired}) {
++            const auto rest = At(mood, leftEye, 1520);
++            for (uint32_t ms = 1520; ms < 5000; ms += 40)
++                Check(At(mood, leftEye, ms) == rest, "non-neutral eyes hold after entry");
++        }
++        // Every 7 s tired lids sink most of the way, never far enough to hide the pupils, and catch themselves.
++        int deepest = 0;
++        for (uint32_t ms = 5000; ms < 12000; ms += 40) {
++            const auto nod = At(Emotion::Tired, leftEye, ms);
++            deepest        = std::max(deepest, nod.gesture);
++            Check(nod.blink == 0 && At(Emotion::Tired, leftEye, ms + 7000) == nod, "tired nods repeat");
++        }
++        Check(deepest > 150 && deepest < 170 && At(Emotion::Tired, leftEye, 8000) == At(Emotion::Tired, leftEye, 3000),
++              "a tired nod sinks and recovers");
++        // Asleep, the shut lids look exactly as they would with the pupil moved far out of the tile, through a breath.
++        Check(At(Emotion::Sleepy, leftEye, 1200).gesture == 255, "asleep lids end shut");
++        int lowest = 255;
++        for (uint32_t ms = 1200; ms <= 5400; ms += 40) {
++            auto lidsAlone = At(Emotion::Sleepy, leftEye, ms);
++            lowest         = std::min(lowest, lidsAlone.gesture);
++            lidsAlone.gazeX = 100;
++            Check(Render(At(Emotion::Sleepy, leftEye, ms)) == Render(lidsAlone), "asleep lids hide the pupil");
++        }
++        Check(lowest < 220 && At(Emotion::Sleepy, leftEye, 5400) == At(Emotion::Sleepy, leftEye, 1200),
++              "asleep lids breathe every 4.2 s");
++        Check(Render(At(Emotion::Tired, leftEye, 3000)) != Render(At(Emotion::Tired, leftEye, 3000, 100, 100, 0)),
++              "tired eyes show their pupils");
++        const auto thinking = At(Emotion::Doubt, leftEye, 0);
++        Check(At(Emotion::Doubt, leftEye, 0, 100, 4, 4) == thinking, "thinking ignores the idle gaze");
++        Check(At(Emotion::Doubt, leftEye, 2000).gazeX > thinking.gazeX + 4, "thinking pupils glance up");
++        Check(At(Emotion::Doubt, leftEye, 1480).blink == 255, "thinking blinks as the pupils set off");
++        Check(At(Emotion::Doubt, leftEye, 3600) == thinking, "thinking pupils come back");
 +        const auto im = Render(thinking);
 +        // Both dark pupils are in the upper-left quadrant, including the mirrored right eye.
 +        Check(im[(kTile / 2 - 4) * kTile + kTile / 2 - 6] < 10 && im[(kTile / 2 + 3) * kTile + kTile / 2 + 6] > 230,
 +              "thinking pupil direction");
 +    }
-+    Check(Render(Sample(Emotion::Neutral, true, 0, 100, 3, -2)) != Render(Sample(Emotion::Neutral, true, 0)),
++    Check(Render(At(Emotion::Neutral, true, 0, 100, 3, -2)) != Render(At(Emotion::Neutral, true, 0)),
 +          "ordinary gaze moves the pupil");
++    TestChanges();
 +}
 diff --git a/firmware/tests/saga_face_preview.cpp b/firmware/tests/saga_face_preview.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..0d85436b359b59582f1b8f0209692fa03f956029
+index 0000000000000000000000000000000000000000..f61bf0a688ec7381876e9ea6e0d4452a87f0c131
 --- /dev/null
 +++ b/firmware/tests/saga_face_preview.cpp
-@@ -0,0 +1,43 @@
-+/* Render a 320 x 240 resting mouth and an eye-animation frame with the firmware rasterizer.
-+ * Usage: saga_face_preview neutral|happy|angry|sad|sleepy|thinking elapsed_ms > frame.pgm
+@@ -0,0 +1,68 @@
++/* Render a 320 x 240 frame of the Saga face with the firmware rasterizer.
++ * Usage: saga_face_preview [FROM:]TO elapsed_ms > frame.pgm
++ * TO alone has rested since 0 ms. FROM:TO rested on FROM, then changed to TO at 3000 ms; elapsed_ms counts from
++ * that change, and the closed mouth eases from FROM's shape as it does on the robot.
 + * SPDX-License-Identifier: MIT
 + */
 +#include <stackchan/avatar/skins/saga/eye_art.h>
@@ -4262,22 +4780,41 @@ index 0000000000000000000000000000000000000000..0d85436b359b59582f1b8f0209692fa0
 +using namespace stackchan::avatar;
 +using namespace stackchan::lipsync;
 +
++namespace {
++
++constexpr std::array<std::string_view, 7> kNames{"neutral", "happy",  "angry", "sad",
++                                                 "thinking", "sleepy", "tired"};  // avatar::Emotion's order
++
++bool Parse(std::string_view name, Emotion& emotion)
++{
++    const auto found = std::find(kNames.begin(), kNames.end(), name);
++    emotion          = static_cast<Emotion>(found - kNames.begin());
++    return found != kNames.end();
++}
++
++}  // namespace
++
 +int main(int argc, char** argv)
 +{
-+    constexpr std::array<std::string_view, 6> names{"neutral", "happy", "angry", "sad", "thinking", "sleepy"};
 +    if (argc != 3) return 1;
-+    const auto found = std::find(names.begin(), names.end(), argv[1]);
-+    if (found == names.end()) return 1;
++    const std::string_view looks = argv[1], time = argv[2];
++    const auto colon             = looks.find(':');
++    const bool change            = colon != std::string_view::npos;
++    Emotion from, to;
++    if (!Parse(looks.substr(0, change ? colon : looks.size()), from)) return 1;
++    if (!(change ? Parse(looks.substr(colon + 1), to) : Parse(looks, to))) return 1;
 +    uint32_t elapsed;
-+    const std::string_view time = argv[2];
-+    const auto end              = time.data() + time.size();
-+    const auto parsed           = std::from_chars(time.data(), end, elapsed);
-+    if (parsed.ec != std::errc{} || parsed.ptr != end) return 1;
-+    const auto mood = static_cast<Emotion>(found - names.begin());
++    const auto parsed = std::from_chars(time.data(), time.data() + time.size(), elapsed);
++    if (parsed.ec != std::errc{} || parsed.ptr != time.data() + time.size()) return 1;
++
++    constexpr uint32_t kChangeAt = 3000;
++    const uint32_t now           = change ? kChangeAt + elapsed : elapsed;
 +    std::array<uint8_t, 320 * 240> screen{};
 +    for (bool left : {true, false}) {
-+        const auto frame  = eye::Sample(mood, left, elapsed);
-+        const auto center = eye::Center(frame);
++        auto line = eye::Settled(from, left, 0);
++        if (change) line = eye::Change(line, to, left, kChangeAt);
++        const auto frame  = eye::Sample(line, left, now);
++        const auto center = eye::Center(line, left, now);
 +        std::array<uint8_t, eye::kTile * eye::kTile> tile{};
 +        eye::Draw(frame, tile.data(), eye::kTile);
 +        const int x = static_cast<int>(center.x) - eye::kTile / 2;
@@ -4285,8 +4822,12 @@ index 0000000000000000000000000000000000000000..0d85436b359b59582f1b8f0209692fa0
 +        for (int row = 0; row < eye::kTile; ++row)
 +            std::copy_n(tile.data() + row * eye::kTile, eye::kTile, screen.data() + (y + row) * 320 + x);
 +    }
++    MouthMotion mouth(MouthGoal(Viseme::Rest, static_cast<Mood>(from)));
++    for (uint32_t ms = 0; change && ms < elapsed; ms += 40)
++        mouth.step(MouthGoal(Viseme::Rest, static_cast<Mood>(to)), MouthMotion::kRest, false, .04f);
++    const MouthPose pose = change ? mouth.pose() : MouthGoal(Viseme::Rest, static_cast<Mood>(to));
 +    Point points[kMouthPoints];
-+    MouthOutline(MouthGoal(Viseme::Rest, static_cast<Mood>(mood)), {160, 146}, points);
++    MouthOutline(pose, {160, 120 + 26 * eye::kScale}, points, eye::kScale);
 +    Fill(points, kMouthPoints, screen.data(), 320, 240);
 +    std::printf("P5\n320 240\n255\n");
 +    return std::fwrite(screen.data(), 1, screen.size(), stdout) == screen.size() ? 0 : 1;

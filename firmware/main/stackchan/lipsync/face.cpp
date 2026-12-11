@@ -31,12 +31,13 @@ struct Look {
     float bend, tilt, widen, x, y;
 };
 constexpr Look kLooks[] = {
-    {0, 0, 0, 0, 0},      // Neutral
+    {0, 0, -18, 0, 0},    // Neutral: short and level; a lift at the corners looked worse on the robot
     {12, 0, 5, 0, -1},    // Happy: a smile
-    {-2, 0, -6, 0, -1},   // Angry: pressed
+    {-6, 0, -16, 0, 0},   // Angry: short, with the corners turned down to match the eyes
     {-10, 0, -4, 0, 2},   // Sad: a frown
     {-1, 1, -24, -6, 1},  // Doubt: short, off to one side, a little askew
-    {0, 0, -12, 0, 3},    // Sleepy: small and low
+    {0, 0, -12, 0, 3},    // Sleepy (asleep): small and low
+    {0, 0, -12, 0, 3},    // Tired: the same
 };
 
 constexpr float MouthPose::* kParts[] = {&MouthPose::width, &MouthPose::height, &MouthPose::shoulder,
@@ -76,16 +77,16 @@ const MouthPose& MouthMotion::step(const MouthPose& goal, float rate, bool closu
     return _pose;
 }
 
-void MouthOutline(const MouthPose& pose, Point centre, Point* points)
+void MouthOutline(const MouthPose& pose, Point centre, Point* points, float scale)
 {
     constexpr int kKnots = kMouthPoints / 2;
     const float shoulder = std::clamp(pose.shoulder, 0.0f, 0.97f);
     const float turn = pose.tilt * kPi / 180, cosine = std::cos(turn), sine = std::sin(turn);
     const auto knot = [&](int i) -> Point {
         const float angle = 2 * kPi * i / kKnots, u = std::cos(angle), v = std::sin(angle);
-        const float x = pose.width / 2 * u * (1 - pose.taper * v);
-        const float y = pose.height / 2 * v / std::sqrt(1 - shoulder * u * u) + pose.bend * (0.45f - u * u);
-        return {centre.x + pose.x + x * cosine - y * sine, centre.y + pose.y + x * sine + y * cosine};
+        const float x = scale * pose.width / 2 * u * (1 - pose.taper * v);
+        const float y = scale * (pose.height / 2 * v / std::sqrt(1 - shoulder * u * u) + pose.bend * (0.45f - u * u));
+        return {centre.x + scale * pose.x + x * cosine - y * sine, centre.y + scale * pose.y + x * sine + y * cosine};
     };
     // A smooth curve that the knots pull on: it runs through the middle of each side.
     Point before = knot(kKnots - 1), at = knot(0);

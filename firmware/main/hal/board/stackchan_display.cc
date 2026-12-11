@@ -362,7 +362,9 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
         avatar.setEmotion(Emotion::Sad);
     } else if (strcmp(emotion, "crying") == 0) {
         avatar.setEmotion(Emotion::Sad);
-    } else if (sleepy) {
+    } else if (strcmp(emotion, "tired") == 0) {
+        avatar.setEmotion(Emotion::Tired);
+    } else if (sleepy) {  // XiaoZhi's power-save sleep, not a mood: the eyes shut
         avatar.setEmotion(Emotion::Sleepy);
         avatar.setSpeech("Zzz…");
         SetIdleModifiers(false);

@@ -113,6 +113,7 @@ public:
 
     int addDecorator(std::unique_ptr<Decorator> decorator)
     {
+        dress(*decorator);
         return _decorator_pool.create(std::move(decorator));
     }
 
@@ -128,6 +129,9 @@ public:
 
 protected:
     Avatar() = default;
+
+    // A skin may restyle a stock decorator before it is shown.
+    virtual void dress(Decorator& decorator) {}
 
     Emotion _emotion = Emotion::Neutral;
     KeyElements_t _key_elements;

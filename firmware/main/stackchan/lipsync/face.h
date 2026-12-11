@@ -9,13 +9,13 @@
 
 namespace stackchan::lipsync {
 
-enum class Mood : uint8_t { Neutral, Happy, Angry, Sad, Doubt, Sleepy };
+enum class Mood : uint8_t { Neutral, Happy, Angry, Sad, Doubt, Sleepy, Tired };  // in avatar::Emotion's order
 
 struct Point {
     float x, y;
 };
 
-// The mouth's outline, in pixels on the 320 x 240 screen.
+// The mouth's outline, in pixels on the 320 x 240 screen before MouthOutline scales it.
 struct MouthPose {
     float width, height;
     float shoulder;  // 0 is an ellipse; toward 1 the sides fill out into a bar
@@ -49,8 +49,8 @@ private:
 inline constexpr int kMouthPoints = 96;
 inline constexpr int kStrokePoints = 30;
 
-// The mouth's outline around centre: kMouthPoints points.
-void MouthOutline(const MouthPose& pose, Point centre, Point* points);
+// The mouth's outline around centre: kMouthPoints points. scale sizes the pose, and its offset, for a bigger face.
+void MouthOutline(const MouthPose& pose, Point centre, Point* points, float scale = 1);
 
 // The outline of a curved stroke with round ends, from one point to another past a control point:
 // kStrokePoints points.
