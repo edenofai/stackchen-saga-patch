@@ -10,8 +10,9 @@ from stackchan.tools import HEAD, NATIVE_GESTURES, Toolbox
 from stackchan.tools.express import GESTURE_MESSAGES
 
 
-def expression(gesture="none", *, emotion="keep"):
-    return json.dumps({"emotion": emotion, "gesture": gesture})
+def expression(gesture=None, *, emotion=None):
+    return json.dumps({name: value for name, value in {"emotion": emotion, "gesture": gesture}.items()
+                       if value is not None})
 
 
 class GestureTest(unittest.IsolatedAsyncioTestCase):
@@ -26,17 +27,19 @@ class GestureTest(unittest.IsolatedAsyncioTestCase):
                 self.device.tools = capabilities
                 specs = {s["name"]: s["parameters"] for s in self.toolbox.specs()}
                 self.assertEqual("turn_head" in specs, HEAD in capabilities)
-                self.assertEqual(specs["express"]["required"], ["emotion", "gesture"])
-                gesture = specs["express"]["properties"]["gesture"]
-                self.assertEqual(gesture.get("enum", [gesture.get("const")]),
-                                 ["none", *(name for name, tool in NATIVE_GESTURES.items() if tool in capabilities)])
+                self.assertEqual(specs["express"]["required"], [])
+                properties = specs["express"]["properties"]
+                if capabilities.intersection(NATIVE_GESTURES.values()):
+                    self.assertEqual(properties["gesture"]["enum"], list(NATIVE_GESTURES))
+                else:
+                    self.assertNotIn("gesture", properties)
 
     async def test_native_discovery_and_completion(self):
         for name, tool in NATIVE_GESTURES.items():
             with self.subTest(name=name):
                 self.device.tools = {tool}
                 spec = next(s for s in self.toolbox.specs() if s["name"] == "express")
-                self.assertEqual(spec["parameters"]["properties"]["gesture"]["enum"], ["none", name])
+                self.assertEqual(spec["parameters"]["properties"]["gesture"]["const"], name)
                 self.device.read.reset_mock()
                 self.device.read.side_effect = [{"state": "running"}, {"state": "running"}, {"state": "done"}]
                 before = asyncio.get_running_loop().time()

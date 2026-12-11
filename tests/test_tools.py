@@ -55,10 +55,13 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
         toolbox.ctx.looked_up = True
         tool = next(tool for tool in toolbox.langchain_tools() if tool.name == "express")
 
-        self.assertEqual(await tool.ainvoke({"emotion": "keep", "gesture": "none"}),
-                         {"message": "No changes requested."})
+        empty_call, _ = await toolbox.call("express", "{}")
+        self.assertEqual(await tool.ainvoke({}), empty_call)
+        self.assertIn("error", empty_call)
         self.device.read.assert_not_awaited()
-        result = await tool.ainvoke({"emotion": "keep", "gesture": "nod"})
+        self.device.send.assert_not_awaited()
+
+        result = await tool.ainvoke({"gesture": "nod"})
         self.assertEqual(result, {"success": True, "message": express.GESTURE_MESSAGES["nod"]})
         self.device.send.assert_not_awaited()
         self.assertTrue(toolbox.ctx.looked_up)
@@ -104,8 +107,9 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
             ("turn_head", '{"yaw": -129, "pitch": 5}', "yaw"),
             ("express", '{"emotion": "confused", "gesture": "nod"}', "emotion"),
             ("express", '{"emotion": "happy", "gesture": "spin"}', "gesture"),
-            ("express", '{"emotion": "happy"}', "gesture"),
-            ("express", '{"gesture": "nod"}', "emotion"),
+            ("express", '{"emotion": "keep", "gesture": "nod"}', "emotion"),
+            ("express", '{"emotion": "happy", "gesture": "none"}', "gesture"),
+            ("express", '{"emotion": null, "gesture": "nod"}', "emotion"),
             ("express", '{"emotion": "happy", "gesture": "nod", "speed": "fast"}', "speed"),
             ("take_photo", '{"yaw": 30}', "yaw"),
         ):

@@ -251,7 +251,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
         async with asyncio.timeout(10):
             device, _ = await self.connect([HEAD], robot_timezone="CST-8")
             self.replies = [
-                sse({"role": "assistant", "content": "Hi there!"}, call("express", {"emotion": "happy", "gesture": "none"}),
+                sse({"role": "assistant", "content": "Hi there!"}, call("express", {"emotion": "happy"}),
                     call("turn_head", {"yaw": -20, "pitch": 10}, index=1), finish="tool_calls"),
                 sse({"content": "I looked "}, {"content": "**left**."}),
             ]
@@ -330,15 +330,16 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
 
         async with asyncio.timeout(10):
             device, _ = await self.connect(list(NATIVE_GESTURES.values()))
-            self.replies = [sse(call("express", {"emotion": "keep", "gesture": "nod"}, call_id="call-nod"),
-                                call("express", {"emotion": "keep", "gesture": "shake_head"}, index=1,
+            self.replies = [sse(call("express", {"gesture": "nod"}, call_id="call-nod"),
+                                call("express", {"gesture": "shake_head"}, index=1,
                                      call_id="call-shake_head"), finish="tool_calls"),
                             sse({"content": "Done."})]
             await self.say(device, "Nod, then shake your head.")
             with mock.patch.object(tools.HeadController, "GESTURE_POLL", 0.01):
                 await self.reply(device, robot)
             expression = next(t["function"] for t in self.requests[0]["tools"] if t["function"]["name"] == "express")
-            self.assertEqual(expression["parameters"]["properties"]["gesture"]["enum"], ["none", "nod", "shake_head"])
+            self.assertFalse(expression["parameters"].get("required"))
+            self.assertEqual(expression["parameters"]["properties"]["gesture"]["enum"], ["nod", "shake_head"])
             self.assertEqual([name for name, _ in itertools.groupby(rpc["name"] for rpc in self.rpcs)],
                              [NATIVE_GESTURES["nod"], NATIVE_GESTURES["shake_head"]])
             results = [m for m in self.requests[1]["messages"] if m["role"] == "tool"]
@@ -353,7 +354,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             name = "self.robot.nod"
             self.enterContext(mock.patch("stackchan.tools._head.secrets.randbelow", side_effect=[321, 654]))
             device, _ = await self.connect([name])
-            self.replies = [sse(call("express", {"emotion": "keep", "gesture": "nod"}), finish="tool_calls")]
+            self.replies = [sse(call("express", {"gesture": "nod"}), finish="tool_calls")]
             await self.say(device, "Nod.")
             self.assertEqual((await device.receive_json())["type"], "stt")
             self.assertEqual((await device.receive_json())["state"], "start")
@@ -368,7 +369,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             # A subsequent turn can run even if the interrupted requests reply late.
             for rpc in (start, cancel):
                 await device.send_json({"type": "mcp", "payload": {"id": rpc["id"], "result": {}}})
-            self.replies = [sse(call("express", {"emotion": "keep", "gesture": "nod"}), finish="tool_calls"), sse({"content": "Done."})]
+            self.replies = [sse(call("express", {"gesture": "nod"}), finish="tool_calls"), sse({"content": "Done."})]
             await self.say(device, "Nod again.")
             async def robot(rpc):
                 args = rpc["params"]["arguments"]
@@ -505,14 +506,14 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
 
             # A face the model picks after the lookup stays up.
             self.replies = [sse({"role": "assistant"}, lookup, finish="tool_calls"),
-                            sse({"role": "assistant"}, call("express", {"emotion": "sad", "gesture": "none"}), finish="tool_calls"),
+                            sse({"role": "assistant"}, call("express", {"emotion": "sad"}), finish="tool_calls"),
                             sse({"content": "Rain all week."})]
             await self.say(device, "And tomorrow?")
             events, _ = await self.reply(device)
             self.assertEqual(events[2:], [("llm", "doubtful"), ("llm", "sad"), ("tts", "stop")])
 
             # So does one picked alongside the lookup, though the lookup finishes after it.
-            self.replies = [sse({"role": "assistant"}, lookup, call("express", {"emotion": "happy", "gesture": "none"}, index=1),
+            self.replies = [sse({"role": "assistant"}, lookup, call("express", {"emotion": "happy"}, index=1),
                                 finish="tool_calls"),
                             sse({"content": "Sunny on Sunday."})]
             await self.say(device, "And the weekend?")
@@ -664,7 +665,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
         async with asyncio.timeout(10):
             device, _ = await self.connect([HEAD])
             self.replies = [
-                sse({"role": "assistant", "content": "Hi there!"}, call("express", {"emotion": "happy", "gesture": "none"}),
+                sse({"role": "assistant", "content": "Hi there!"}, call("express", {"emotion": "happy"}),
                     finish="tool_calls"),
                 sse({"content": "I smiled "}, {"content": "at you."}),
             ]

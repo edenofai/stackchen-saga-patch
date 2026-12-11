@@ -160,7 +160,7 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(config["audio"]["output"]["voice"], "marin")
             initial = {t["name"]: t for t in config["tools"]}
             self.assertEqual(list(initial), ["express", "end_conversation", "search_web"])
-            self.assertEqual(initial["express"]["parameters"]["properties"]["gesture"]["const"], "none")
+            self.assertEqual(set(initial["express"]["parameters"]["properties"]), {"emotion"})
             self.assertEqual(config["instructions"], self.prompts["personality"])
 
             async def answer(method, result):
@@ -177,7 +177,8 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await answer("tools/list", {"tools": [{"name": HEAD}]}), {"cursor": "2"})
             refreshed = {t["name"]: t["parameters"] for t in (await self.events.get())["session"]["tools"]}
             self.assertEqual(list(refreshed), ["express", "end_conversation", "search_web", "turn_head"])
-            self.assertEqual(refreshed["express"]["properties"]["gesture"]["enum"], ["none", "nod", "shake_head"])
+            self.assertEqual(refreshed["express"]["required"], [])
+            self.assertEqual(refreshed["express"]["properties"]["gesture"]["enum"], ["nod", "shake_head"])
             await device.send_json({"type": "listen", "state": "start", "mode": "auto"})
             mic = opus.Encoder(16000, 1, "voip").encode(bytes(1920), 960)
             await device.send_bytes(struct.pack("!BBH", 0, 0, len(mic)) + mic)
@@ -186,7 +187,7 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(base64.b64decode(recorded["audio"])), RATE * 60 // 1000 * 2)
 
             calls = [("turn_head", {"yaw": -20, "pitch": 10}),
-                     ("express", {"emotion": "happy", "gesture": "none"}),
+                     ("express", {"emotion": "happy"}),
                      ("turn_head", {"yaw": 0, "pitch": 99}),
                      ("search_web", {"query": "weather forecast for Shanghai today"}),
                      ("search_web", {"query": "fail"})]

@@ -229,7 +229,7 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([tool["name"] for tool in preview["tools"]],
                          ["express", "end_conversation", "search_web", "turn_head"])
         expression = preview["tools"][0]["parameters"]["properties"]
-        self.assertEqual(expression["gesture"]["const"], "none")
+        self.assertEqual(set(expression), {"emotion"})
         self.assertIn("happy", expression["emotion"]["enum"])
 
         after["data"]["tools"].update(gestures=True, show_emotion=False, look=False)
@@ -237,8 +237,8 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         _, preview, _ = await self.api("GET", "/admin/api/preview?backend=realtime")
         self.assertEqual([tool["name"] for tool in preview["tools"]], ["express", "end_conversation", "search_web"])
         expression = preview["tools"][0]["parameters"]["properties"]
-        self.assertEqual(expression["emotion"]["const"], "keep")
-        self.assertEqual(expression["gesture"]["enum"], ["none", "nod", "shake_head"])
+        self.assertEqual(set(expression), {"gesture"})
+        self.assertEqual(expression["gesture"]["enum"], ["nod", "shake_head"])
 
     async def test_web_search_setting_requires_tavily_key(self):
         path = "/admin/api/settings"
