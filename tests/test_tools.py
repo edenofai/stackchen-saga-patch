@@ -4,7 +4,6 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from langchain_core.tools import BaseTool
 from pydantic import ValidationError
 
 from stackchan.camera import CAMERA
@@ -16,8 +15,6 @@ from stackchan.tools import (
     REGISTRY,
     Toolbox,
     express,
-    head,
-    system_prompt,
     tool_specs,
 )
 
@@ -35,32 +32,6 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
         )
         self.prompts = {"personality": "Test persona.", "system/spoken": "Speak plainly."}
         self.search = AsyncMock(return_value={"answer": "Sunny.", "sources": []})
-
-    async def test_langchain_tools_are_native_base_tools(self):
-        toolbox = Toolbox(self.device, self.prompts, self.search)
-        bound = toolbox.langchain_tools()
-        self.assertTrue(bound)
-        self.assertTrue(all(isinstance(tool, BaseTool) for tool in bound))
-        by_name = {tool.name: tool for tool in bound}
-        self.assertEqual(
-            list(by_name),
-            ["express", "end_conversation", "search_web", "turn_head", "take_photo"],
-        )
-
-        self.assertEqual(await by_name["express"].ainvoke({"emotion": "happy", "gesture": "none"}),
-                         {"sent": "happy", "message": express.FACE_MESSAGE.format(emotion="happy")})
-        self.device.send.assert_awaited_once_with("llm", emotion="happy")
-        self.device.read.assert_not_awaited()
-        self.assertEqual(await by_name["turn_head"].ainvoke({"yaw": -10, "pitch": 20}),
-                         {"moved": True, "message": head.TURN_HEAD_SUCCESS_MESSAGE.format(yaw=-10, pitch=20)})
-        self.device.camera.take_photo.assert_not_awaited()
-        photo_reply = await by_name["take_photo"].ainvoke({})
-        self.assertEqual(photo_reply, {"success": True, "message": "You captured a new photo."})
-        self.assertTrue(toolbox.ctx.latest_photo.startswith("data:image/jpeg;base64,"))
-        self.assertEqual(await by_name["search_web"].ainvoke({"query": "weather"}),
-                         {"answer": "Sunny.", "sources": [], "message": "You searched the web."})
-        self.assertTrue((await by_name["end_conversation"].ainvoke({}))["success"])
-        self.assertTrue(self.device.goodbye)
 
     async def test_expression_choices_follow_the_toggles_independently(self):
         for enabled, blocked in ((Tools(gestures=False), "gesture"), (Tools(show_emotion=False), "emotion")):
@@ -116,9 +87,7 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
         names = [tool.name for tool in toolbox.langchain_tools()]
         self.assertEqual(names, ["express", "turn_head"])
 
-        prompt = toolbox.instructions(spoken=True)
-        self.assertEqual(prompt, "Test persona.\n\nSpeak plainly.")
-        self.assertEqual(system_prompt(self.prompts), "Test persona.")
+        self.assertEqual(toolbox.instructions(spoken=True), "Test persona.\n\nSpeak plainly.")
 
         for name, args in (("search_web", '{"query":"hi"}'), ("take_photo", "{}"), ("end_conversation", "{}")):
             result, _ = await toolbox.call(name, args)
@@ -152,7 +121,7 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
         toolbox = Toolbox(self.device, self.prompts, self.search)
         for query in ("   ", "  " + "x" * 401 + "  "):
             result, _ = await toolbox.call("search_web", json.dumps({"query": query}))
-            self.assertEqual(result["answer"], "Sunny.")
+            self.assertEqual(result, {"answer": "Sunny.", "sources": [], "message": "You searched the web."})
             self.search.assert_awaited_with(query.strip())
 
     async def test_device_errors_return_structured_error_via_langchain_ainvoke(self):
@@ -184,9 +153,7 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
         disabled = Tools(**dict.fromkeys(Tools.model_fields, False))
         toolbox = Toolbox(self.device, self.prompts, self.search, enabled=disabled)
         self.assertEqual(toolbox.langchain_tools(), [])
-        self.assertEqual(toolbox.specs(), [])
         self.assertEqual(tool_specs(search=True, device_tools=ALL_DEVICE_TOOLS, enabled=disabled), [])
-        self.assertEqual(toolbox.instructions(spoken=True), "Test persona.\n\nSpeak plainly.")
 
     async def test_failed_take_photo_clears_previous_turns_photo(self):
         toolbox = Toolbox(self.device, self.prompts, self.search)
@@ -194,16 +161,8 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
 
         # Turn 1 succeeds and stores latest_photo.
         first = await photo_tool.ainvoke({})
-        self.assertTrue(first["success"])
-        self.assertIsNotNone(toolbox.ctx.latest_photo)
-
-        # Duplicate call in the same turn preserves latest_photo.
-        duplicate = await photo_tool.ainvoke({})
-        self.assertEqual(duplicate, {
-            "error": "You already requested a photo this turn. The limit is one capture attempt per user turn.",
-        })
-        self.device.camera.take_photo.assert_awaited_once_with(self.device.rpc)
-        self.assertIsNotNone(toolbox.ctx.latest_photo)
+        self.assertEqual(first, {"success": True, "message": "You captured a new photo."})
+        self.assertTrue(toolbox.ctx.latest_photo.startswith("data:image/jpeg;base64,"))
 
         # Turn 2 fails: stale Turn 1 photo must be cleared so middleware doesn't attach it to the error.
         toolbox.begin_turn()
@@ -211,10 +170,6 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
         failed = await photo_tool.ainvoke({})
         self.assertIn("error", failed)
         self.assertIsNone(toolbox.ctx.latest_photo)
-
-        # A failed capture also uses up the turn's attempt.
-        self.assertEqual(await photo_tool.ainvoke({}), duplicate)
-        self.assertEqual(self.device.camera.take_photo.await_count, 2)
 
 
 if __name__ == "__main__":

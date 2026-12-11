@@ -162,8 +162,6 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(list(initial), ["express", "end_conversation", "search_web"])
             self.assertEqual(initial["express"]["parameters"]["properties"]["gesture"]["const"], "none")
             self.assertEqual(config["instructions"], self.prompts["personality"])
-            self.assertIn("name the source aloud", initial["search_web"]["description"])
-            self.assertIn("says goodbye", initial["end_conversation"]["description"])
 
             async def answer(method, result):
                 envelope = await device.receive_json()

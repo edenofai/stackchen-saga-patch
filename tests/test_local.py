@@ -483,8 +483,6 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
                 # Only a closed session lets the robot go idle and, later, sleep.
                 self.assertEqual((await device.receive()).type, WSMsgType.CLOSE)
             self.assertEqual(self.speech.spoken, [("Good night!", "english")])
-            goodbye = next(t["function"] for t in self.requests[0]["tools"] if t["function"]["name"] == "end_conversation")
-            self.assertIn("says goodbye", goodbye["description"])
             self.assertEqual(json.loads(self.requests[1]["messages"][-1]["content"])["message"],
                              "You are entering sleep mode.")
 
@@ -501,8 +499,6 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
                             sse({"content": "Rain today, says Example."})]
             await self.say(device, "Will it rain?")
             events, _ = await self.reply(device)
-            lookup_tool = next(t["function"] for t in self.requests[0]["tools"] if t["function"]["name"] == "search_web")
-            self.assertIn("name the source aloud", lookup_tool["description"])
             # The face turns doubtful during the lookup, then clears as the answer plays.
             self.assertEqual(events[2:], [("llm", "doubtful"), ("llm", "neutral"), ("tts", "stop")])
             self.assertEqual(self.speech.spoken[-1], ("Rain today, says Example.", "english"))

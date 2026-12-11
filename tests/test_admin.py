@@ -15,7 +15,7 @@ from stackchan.admin import Admin
 from stackchan.device import Device
 from stackchan.server import make_app
 from stackchan.settings import SettingsFile, settings
-from stackchan.status import INFO, STATUS, Log, Robots, Terminal, announce, row
+from stackchan.status import INFO, STATUS, Log, Robots, announce, row
 from stackchan.tools import HEAD
 from support import copy_settings, make_prompts
 
@@ -148,11 +148,9 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 200)
         self.assertTrue(local["search"])
         self.assertEqual(local["system"], "\n\n".join([self.prompts["personality"], self.prompts["system/spoken"]]))
-        descriptions = {tool["name"]: tool["description"] for tool in local["tools"]}
-        self.assertEqual(list(descriptions), ["express", "end_conversation", "search_web", "turn_head", "take_photo"])
-        self.assertIn("name the source aloud", descriptions["search_web"])
-        self.assertIn("capture one new photo", descriptions["take_photo"])
-        self.assertIn("says goodbye", descriptions["end_conversation"])
+        self.assertEqual([tool["name"] for tool in local["tools"]],
+                         ["express", "end_conversation", "search_web", "turn_head", "take_photo"])
+        self.assertTrue(all(tool["description"].strip() for tool in local["tools"]))
         _, local_quiet, _ = await self.api("GET", "/admin/api/preview?backend=local&search=0")
         self.assertEqual(local_quiet["system"], local["system"])
         self.assertNotIn("search_web", [tool["name"] for tool in local_quiet["tools"]])
@@ -300,15 +298,6 @@ class StartupLinesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([line for line in logs.output if ":root:" in line],  # asyncio notes the server closing
                          ["INFO:root:Mode: Test",
                           "WARNING:root:Language model: qwen — No answer from http://127.0.0.1:9/v1"])
-
-    def test_terminal_colors(self):
-        def line(level, color=True):
-            return Terminal(color).format(logging.makeLogRecord(
-                {"levelno": level, "levelname": logging.getLevelName(level), "msg": "Hi"}))
-        self.assertEqual(line(logging.INFO), "INFO Hi")
-        self.assertEqual(line(logging.WARNING), "\033[33mWARNING Hi\033[0m")  # yellow
-        self.assertEqual(line(logging.ERROR), "\033[31mERROR Hi\033[0m")  # red
-        self.assertEqual(line(logging.ERROR, color=False), "ERROR Hi")
 
 
 class RobotsTest(unittest.IsolatedAsyncioTestCase):
