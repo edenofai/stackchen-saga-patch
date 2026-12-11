@@ -296,17 +296,17 @@
     },
     "realtime": {
       "$ref": "#/$defs/Realtime",
-      "description": "Used without --local. Must have an OpenAI API key in .env to use this mode.",
+      "description": "Used with --realtime. Must have an OpenAI API key in .env to use this mode.",
       "title": "OpenAI Realtime"
     },
     "local": {
       "$ref": "#/$defs/Local",
-      "description": "Used with --local: a model on an OpenAI-compatible server.",
+      "description": "Used by default: a model on an OpenAI-compatible server.",
       "title": "Local agent"
     },
     "speech": {
       "$ref": "#/$defs/Speech",
-      "description": "Used with --local: Qwen3-ASR listens, Kokoro speaks.",
+      "description": "Used by default: Qwen3-ASR listens, Kokoro speaks.",
       "title": "Local speech"
     },
     "tools": {

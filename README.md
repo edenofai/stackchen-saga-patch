@@ -31,21 +31,19 @@ Qwen3-ASR listens, a model on any OpenAI-compatible server handles the conversat
 Start the model server, then set **Base URL** under **Local agent** in the [console](#chapter-5-tune-stackchan) to its OpenAI-compatible address, usually ending in `/v1`. The default, `http://127.0.0.1:1234/v1`, is LM Studio’s server, started from its **Developer** tab. Ollama’s is `http://127.0.0.1:11434/v1`. **Model** then lists the server’s models. Choose one with tool use, and a vision model for camera questions. If the server needs an API key, set `LLM_API_KEY` in `.env`. **Reasoning**, also under **Local agent**, sets how much the model thinks before it replies. The default, `low`, makes it call its tools when asked, such as to nod, for about 2 s more per reply. `none` replies fastest but often only says it nodded. Choose `not supported` if the server or model rejects `reasoning_effort`, and StackChan leaves it out. [LM Studio server guide](https://lmstudio.ai/docs/developer/core/server)
 
 ```sh
-uv sync --locked --extra local
-uv run --locked --extra local --env-file .env stackchan --local
+uv run --locked --env-file .env stackchan
 ```
 
 The first start downloads any missing speech models to `models/` and warms them up. [Qwen3-ASR weights](https://huggingface.co/mlx-community/Qwen3-ASR-0.6B-8bit) · [Kokoro weights](https://huggingface.co/mlx-community/Kokoro-82M-bf16)
 
 ### OpenAI Realtime
 
-The default mode streams audio and sends requested photos to `gpt-realtime-2.1`. Web search uses the OpenAI Responses API. Set `OPENAI_API_KEY` in `.env` before launching. [OpenAI model docs](https://developers.openai.com/api/docs/models/gpt-realtime-2.1)
+Pass `--realtime` to stream audio and send requested photos to `gpt-realtime-2.1`. Web search uses the OpenAI Responses API. Set `OPENAI_API_KEY` in `.env` before launching. [OpenAI model docs](https://developers.openai.com/api/docs/models/gpt-realtime-2.1)
 
 The Realtime model menu in **Settings** offers `gpt-realtime-2.1`, `gpt-realtime-2.1-mini`, and `gpt-realtime-2`.
 
 ```sh
-uv sync --locked
-uv run --locked --env-file .env stackchan
+uv run --locked --env-file .env stackchan --realtime
 ```
 
 ## Chapter 3. Make contact
@@ -123,12 +121,12 @@ On hardware, we verified the flashed image by reading it back. StackChan negotia
 
 ## Behind the story
 
-The bridge handles XiaoZhi connections, and both backends share the same device tools. [Bridge](src/stackchan/server.py) · [Local](src/stackchan/local.py) · [Realtime](src/stackchan/realtime/) · [Device tools](src/stackchan/tools.py) · [Console](src/stackchan/admin/)
+The bridge handles XiaoZhi connections, and both backends share the same device tools. [Bridge](src/stackchan/server.py) · [Local](src/stackchan/local/) · [Realtime](src/stackchan/realtime/) · [Device tools](src/stackchan/tools/) · [Console](src/stackchan/admin/)
 
 Run the bridge tests on an Apple Silicon Mac without a robot, models, or API credits.
 
 ```sh
-uv run --locked --extra local python -m unittest discover -s tests -v
+uv run --locked python -m unittest discover -s tests -v
 ```
 
 Run all four firmware host tests from this repository. They cover head gestures, motion math, lip-sync, and battery warnings.

@@ -8,13 +8,10 @@ from pathlib import Path
 
 import numpy as np
 
-from . import visemes
+from .. import visemes
+from ..settings import settings
 from .sentences import HAN
-from .settings import settings
 from .vad import RATE as MIC_RATE
-
-
-ASR, TTS = settings.speech.asr, settings.speech.tts  # loaded once, so a change waits for a restart
 
 
 def local_model(repo, root):
@@ -29,7 +26,7 @@ def local_model(repo, root):
 
 def kokoro_voice(text, language):
     """Pick the voice, and with it Kokoro's G2P, from the reply text, else the language the user spoke, else English."""
-    voices = settings.speech.voices.model_dump()  # language name -> Kokoro voice, as saved now
+    voices = settings.speech.voices.model_dump()
     return voices["mandarin"] if HAN.search(text) else voices.get(language, voices["english"])
 
 
@@ -68,7 +65,7 @@ class Speech:
         # Kokoro's espeak fallback logs a note per unknown word and resets its level, so detach it instead.
         logging.getLogger("phonemizer").propagate = False
         jieba.setLogLevel(logging.WARNING)  # Kokoro's Mandarin G2P prints its dictionary loading twice otherwise
-        asr, tts = local_model(ASR, self.root), local_model(TTS, self.root)  # downloaded on first use
+        asr, tts = local_model(settings.speech.asr, self.root), local_model(settings.speech.tts, self.root)
         # Each model is warmed up as it loads, compiling kernels and Kokoro's English and Mandarin G2P, so the first
         # turn is fast.
         started = time.perf_counter()
@@ -109,5 +106,6 @@ class Speech:
         except Exception:  # one unpronounceable sentence must not end the reply
             logging.exception("Kokoro could not voice %r", text)
             return b"", []
-        pcm = np.concatenate(audio) if audio else np.zeros(0, np.float32)
-        return (pcm * 32767).astype("<i2").tobytes(), cues
+        if not audio:
+            return b"", []
+        return (np.concatenate(audio) * 32767).astype("<i2").tobytes(), cues

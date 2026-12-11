@@ -10,7 +10,7 @@ from langchain.agents.middleware import AgentMiddleware, SummarizationMiddleware
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_openai import ChatOpenAI
 
-from . import llm
+from .. import llm
 
 
 SUMMARY_AFTER, SUMMARY_KEEP = 6000, 20  # summarize past this many tokens, keeping the last messages word for word
@@ -118,16 +118,17 @@ class Photo(AgentMiddleware):
         self.ctx = ctx
 
     async def awrap_model_call(self, request, handler):
+        if not self.ctx.latest_photo:
+            return await handler(request)
         messages = list(request.messages)
-        if self.ctx.latest_photo:
-            for index in range(len(messages) - 1, -1, -1):
-                if isinstance(messages[index], ToolMessage) and messages[index].name == "take_photo":
-                    messages.insert(index + 1, HumanMessage([
-                        {"type": "text", "text": "The photo you took:"},
-                        {"type": "image_url", "image_url": {"url": self.ctx.latest_photo}},
-                    ]))
-                    break
-        return await handler(request.override(messages=messages))
+        for index in range(len(messages) - 1, -1, -1):
+            if isinstance(messages[index], ToolMessage) and messages[index].name == "take_photo":
+                messages.insert(index + 1, HumanMessage([
+                    {"type": "text", "text": "The photo you took:"},
+                    {"type": "image_url", "image_url": {"url": self.ctx.latest_photo}},
+                ]))
+                return await handler(request.override(messages=messages))
+        return await handler(request)
 
 
 def build(model, toolbox, photo, system_prompt, memory, summary):

@@ -1,4 +1,4 @@
-"""StackChan voice agent: a XiaoZhi server backed by OpenAI Realtime or a fully local pipeline."""
+"""StackChan voice agent: a XiaoZhi server backed by a fully local pipeline or OpenAI Realtime."""
 
 import argparse
 import logging
@@ -7,27 +7,23 @@ import sys
 
 
 def backend_for(args, parser, settings, prompts):
-    if args.local:
-        try:
-            from .local import Local
-            from .speech import Speech
-        except ImportError as exc:
-            parser.error(f"Local mode needs its extra dependencies ({exc.name}). Run: uv sync --extra local")
-        return Local(Speech(settings.path("models")), prompts, settings.path("memory"))
+    if args.realtime:
+        from .realtime import Realtime
+        key = os.environ.get("OPENAI_API_KEY")
+        if not key:
+            parser.error("Set OPENAI_API_KEY to use --realtime, or run without it for local mode. See README.md.")
+        return Realtime(key, prompts)
 
-    from .realtime import Realtime
-    key = os.environ.get("OPENAI_API_KEY")
-    if not key:
-        parser.error("Set OPENAI_API_KEY, or pass --local to run on this Mac. See README.md.")
-    return Realtime(key, prompts)
+    from .local import Local, Speech
+    return Local(Speech(settings.path("models")), prompts, settings.path("memory"))
 
 
 def main():
     parser = argparse.ArgumentParser(
         description="Run the StackChan voice agent server. Settings are in settings.json and prompts in prompts/; "
                     "edit both at http://<this Mac>:<port>/admin.")
-    parser.add_argument("--local", action="store_true",
-                        help="run speech on this Mac (Qwen3-ASR + Kokoro) with a model on an OpenAI-compatible server")
+    parser.add_argument("--realtime", action="store_true",
+                        help="stream audio through OpenAI Realtime (needs OPENAI_API_KEY) instead of running locally")
     args = parser.parse_args()
 
     token = os.environ.get("STACKCHAN_TOKEN")

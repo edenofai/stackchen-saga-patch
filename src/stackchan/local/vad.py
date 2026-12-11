@@ -11,8 +11,8 @@ FRAME_BYTES = RATE * FRAME_MS // 1000 * 2
 
 
 class Endpointer:
-    def __init__(self, aggressiveness=2, start_ms=180, end_ms=850, preroll_ms=300, max_s=30):
-        self.vad = webrtcvad.Vad(aggressiveness)
+    def __init__(self, aggressiveness=2, start_ms=180, end_ms=950, preroll_ms=300, max_s=60):
+        self.vad = webrtcvad.Vad(aggressiveness)  # 0-3; 3 filters out the most non-speech
         self.start_frames = start_ms // FRAME_MS
         self.end_frames = end_ms // FRAME_MS
         self.max_bytes = max_s * RATE * 2
@@ -40,7 +40,6 @@ class Endpointer:
                 self.voiced = self.voiced + 1 if self.vad.is_speech(frame, RATE) else 0
                 if self.voiced >= self.start_frames:
                     self.speech.extend(b"".join(self.preroll))
-                    self.silent = 0
             else:
                 self.speech.extend(frame)
                 self.silent = 0 if self.vad.is_speech(frame, RATE) else self.silent + 1

@@ -10,13 +10,14 @@ from langchain_core.messages import AIMessageChunk, HumanMessage, SystemMessage
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from openai import APIError
 
-from . import agent, llm
-from .battery import LEVEL_PLACEHOLDER, fill_battery_level
-from .prompts import with_local_time
+from .. import llm
+from ..battery import LEVEL_PLACEHOLDER, fill_battery_level
+from ..prompts import with_local_time
+from ..settings import settings
+from ..status import row
+from ..tools import Toolbox
+from . import agent
 from .sentences import Sentences
-from .settings import settings
-from .status import row
-from .tools import Toolbox
 from .vad import RATE, Endpointer
 
 
@@ -165,6 +166,7 @@ class Conversation:
                         self.reply = asyncio.create_task(self.answer(speech, time.perf_counter(), self.reply))
         finally:
             discovery.cancel()
+            await asyncio.gather(discovery, return_exceptions=True)
             await self.cancel()
 
     async def cancel(self):

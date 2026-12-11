@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from aiohttp import FormData, WSMsgType, web
@@ -15,16 +16,17 @@ from aiohttp.test_utils import TestClient, TestServer
 from yarl import URL
 import opuslib_next as opus
 
-from stackchan import agent, tools, visemes
+from stackchan import backend_for, tools, visemes
 from stackchan.audio import FRAME_BYTES, RATE, SAMPLES
 from stackchan.camera import CAMERA
-from stackchan.local import Local
-from stackchan.sentences import Sentences
+from stackchan.local import Local, Speech, agent
+from stackchan.local.sentences import Sentences
+from stackchan.local.speech import kokoro_voice
+from stackchan.local.vad import Endpointer, FRAME_BYTES as VAD_FRAME
+from stackchan.realtime import Realtime
 from stackchan.server import make_app
 from stackchan.settings import settings
-from stackchan.speech import kokoro_voice
 from stackchan.tools import HEAD, NATIVE_GESTURES
-from stackchan.vad import Endpointer, FRAME_BYTES as VAD_FRAME
 from support import make_prompts
 
 
@@ -295,7 +297,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             await device.close()
 
             # After five minutes away the robot has slept, and it wakes to a blank conversation.
-            with mock.patch("stackchan.local.SLEEP", 0):
+            with mock.patch("stackchan.local.backend.SLEEP", 0):
                 device, _ = await self.connect([HEAD])
                 self.replies = [sse({"content": "This is our first chat."})]
                 await self.say(device, "What did I say?")
@@ -738,12 +740,12 @@ class DuckDuckGoTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(provider, "duckduckgo")
             self.assertTrue(callable(fallback))
         with mock.patch.dict(os.environ, clear=True):
-            with mock.patch("stackchan.agent.urllib.request.getproxies",
+            with mock.patch("stackchan.local.agent.urllib.request.getproxies",
                             return_value={"https": "http://127.0.0.1:1082"}):
                 agent.duckduckgo_search()
                 self.assertEqual(os.environ.get("DDGS_PROXY"), "http://127.0.0.1:1082")
         with mock.patch.dict(os.environ, {"DDGS_PROXY": "http://127.0.0.1:9999"}, clear=True):
-            with mock.patch("stackchan.agent.urllib.request.getproxies",
+            with mock.patch("stackchan.local.agent.urllib.request.getproxies",
                             return_value={"https": "http://127.0.0.1:1082"}):
                 agent.duckduckgo_search()
                 self.assertEqual(os.environ.get("DDGS_PROXY"), "http://127.0.0.1:9999")
@@ -782,3 +784,21 @@ class PartsTest(unittest.TestCase):
         vad.reset(manual=True)
         self.assertIsNone(vad.feed(bytes(VAD_FRAME * 3 + 10)))
         self.assertEqual(len(vad.flush()), VAD_FRAME * 3)
+
+    def test_cli_defaults_to_local_and_uses_realtime_with_flag(self):
+        prompts = make_prompts(self)
+        parser = mock.Mock()
+        parser.error.side_effect = SystemExit(2)
+
+        with mock.patch.dict(os.environ, clear=True):
+            default_backend = backend_for(SimpleNamespace(realtime=False), parser, settings, prompts)
+            self.addCleanup(default_backend.speech.pool.shutdown)
+            self.assertIsInstance(default_backend, Local)
+            self.assertIsInstance(default_backend.speech, Speech)
+            with self.assertRaises(SystemExit):
+                backend_for(SimpleNamespace(realtime=True), parser, settings, prompts)
+            parser.error.assert_called_once()
+
+        with mock.patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}, clear=True):
+            realtime_backend = backend_for(SimpleNamespace(realtime=True), parser, settings, prompts)
+            self.assertIsInstance(realtime_backend, Realtime)

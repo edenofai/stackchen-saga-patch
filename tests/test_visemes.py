@@ -9,7 +9,7 @@ import opuslib_next as opus
 
 from stackchan.audio import Audio, FRAME_BYTES, RATE, SAMPLES
 from stackchan.device import Device
-from stackchan.speech import Speech
+from stackchan.local.speech import Speech
 from stackchan.visemes import (AFTER, AH, BEFORE, CLOSED, EARLY, EE, GLIDES, NARROW, OO, REST, SCHWA, SLOT, SOUNDS,
                                UNIT, frame, spans)
 from support import ROOT
@@ -100,7 +100,7 @@ class SynthesisTest(unittest.TestCase):
         with mock.patch.dict("sys.modules", {"mlx": mlx, "mlx.core": mlx.core}), self.assertLogs(level="WARNING"):
             pcm, cues = speech._synthesize("Peekaboo!", "english")
         with mock.patch.dict("sys.modules", {"mlx": mlx, "mlx.core": mlx.core}), mock.patch(
-                "stackchan.speech.visemes.spans") as timing:
+                "stackchan.local.speech.visemes.spans") as timing:
             self.assertEqual(speech._synthesize("Peekaboo!", "english", mouth_cues=False), (pcm, []))
             timing.assert_not_called()
         expected = np.concatenate([part.audio[0] for part in parts])

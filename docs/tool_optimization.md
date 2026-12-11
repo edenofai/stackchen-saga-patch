@@ -45,14 +45,14 @@ Bind against the device's current capabilities. [Realtime](../src/stackchan/real
 
 - In [`tools/head.py`](../src/stackchan/tools/head.py), expose `turn_head` and document the bounds, direction, and center in its schema. Reuse the existing `HeadController.look()` path and its response and settling behavior. Keep `turn_head` gated by `settings.tools.look` and the existing head endpoint.
 - In [`prompts/personality.md`](../prompts/personality.md), replace the old tool names and duplicate gesture rules. Keep greetings happy when a face change is available. Put gesture guidance in the `express` schema so the model can use a nod for agreement or confirmation, and a shake for disagreement or refusal. Tell the model to call actions in the order requested and acknowledge physical actions only when the tool result supports the claim.
-- Keep the current photo paths in [`tools/camera.py`](../src/stackchan/tools/camera.py), the [Local photo middleware](../src/stackchan/agent.py), and [Realtime](../src/stackchan/realtime/backend.py). `take_photo()` has no aiming arguments. `turn_head` never triggers the camera.
+- Keep the current photo paths in [`tools/camera.py`](../src/stackchan/tools/camera.py), the [Local photo middleware](../src/stackchan/local/agent.py), and [Realtime](../src/stackchan/realtime/backend.py). `take_photo()` has no aiming arguments. `turn_head` never triggers the camera.
 
 ## Verification
 
 Run the existing [bridge test suite](../README.md#behind-the-story) before and after the change from the repository root.
 
 ```sh
-uv run --locked --extra local python -m unittest discover -s tests -v
+uv run --locked python -m unittest discover -s tests -v
 ```
 
 The pre-v1 suite still expected bridge-side validation for blank and 401-character search queries. The updated test checks the current behavior of trimming and forwarding the query. [Search tool](../src/stackchan/tools/search.py) · [Tools tests](../tests/test_tools.py)
