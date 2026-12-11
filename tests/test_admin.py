@@ -151,8 +151,8 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         descriptions = {tool["name"]: tool["description"] for tool in local["tools"]}
         self.assertEqual(list(descriptions), ["express", "end_conversation", "search_web", "turn_head", "take_photo"])
         self.assertIn("name the source aloud", descriptions["search_web"])
-        self.assertIn("Use the returned image to answer", descriptions["take_photo"])
-        self.assertIn("good night", descriptions["end_conversation"])
+        self.assertIn("capture one new photo", descriptions["take_photo"])
+        self.assertIn("says goodbye", descriptions["end_conversation"])
         _, local_quiet, _ = await self.api("GET", "/admin/api/preview?backend=local&search=0")
         self.assertEqual(local_quiet["system"], local["system"])
         self.assertNotIn("search_web", [tool["name"] for tool in local_quiet["tools"]])

@@ -34,7 +34,7 @@ def make_express(ctx: ToolContext, *, device_tools: Collection[str], enabled: To
         emotion=(Literal[emotions], Field(description="Use keep to leave the face as it is.")),
         gesture=(Literal[gestures], Field(description=(
             "Use none for no movement. When available, use nod for agreement, acknowledgement or confirmation, "
-            "and shake_head for disagreement, refusal or disabelef."
+            "and shake_head for disagreement, refusal or disbelief."
         ))),
     )
 

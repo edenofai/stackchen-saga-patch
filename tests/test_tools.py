@@ -15,10 +15,8 @@ from stackchan.tools import (
     NATIVE_GESTURES,
     REGISTRY,
     Toolbox,
-    camera,
     express,
     head,
-    search,
     system_prompt,
     tool_specs,
 )
@@ -57,11 +55,10 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
                          {"moved": True, "message": head.TURN_HEAD_SUCCESS_MESSAGE.format(yaw=-10, pitch=20)})
         self.device.camera.take_photo.assert_not_awaited()
         photo_reply = await by_name["take_photo"].ainvoke({})
-        self.assertTrue(photo_reply["success"])
-        self.assertEqual(photo_reply["message"], camera.SUCCESS_MESSAGE)
+        self.assertEqual(photo_reply, {"success": True, "message": "You captured a new photo."})
         self.assertTrue(toolbox.ctx.latest_photo.startswith("data:image/jpeg;base64,"))
         self.assertEqual(await by_name["search_web"].ainvoke({"query": "weather"}),
-                         {"answer": "Sunny.", "sources": [], "message": search.SUCCESS_MESSAGE})
+                         {"answer": "Sunny.", "sources": [], "message": "You searched the web."})
         self.assertTrue((await by_name["end_conversation"].ainvoke({}))["success"])
         self.assertTrue(self.device.goodbye)
 
@@ -110,7 +107,7 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
         result, _ = await toolbox.call("express", '{"emotion":"sad","gesture":"nod"}')
         self.assertEqual(result, {
             "sent": "sad", "message": "Your expression is now sad.",
-            "error": "Device did not acknowledge the requested action in time",
+            "error": "Your body did not acknowledge the requested action in time",
         })
 
     async def test_disabled_tools_are_omitted_and_reject_calls(self):
@@ -169,7 +166,7 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
         self.device.rpc.side_effect = TimeoutError()
         self.assertEqual(
             await look_tool.ainvoke({"yaw": 0, "pitch": 20}),
-            {"error": "Device did not acknowledge the requested action in time"},
+            {"error": "Your body did not acknowledge the requested action in time"},
         )
 
         self.device.rpc.side_effect = ValueError("bad angle")
@@ -201,8 +198,11 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(toolbox.ctx.latest_photo)
 
         # Duplicate call in the same turn preserves latest_photo.
-        dup = await photo_tool.ainvoke({})
-        self.assertIn("error", dup)
+        duplicate = await photo_tool.ainvoke({})
+        self.assertEqual(duplicate, {
+            "error": "You already requested a photo this turn. The limit is one capture attempt per user turn.",
+        })
+        self.device.camera.take_photo.assert_awaited_once_with(self.device.rpc)
         self.assertIsNotNone(toolbox.ctx.latest_photo)
 
         # Turn 2 fails: stale Turn 1 photo must be cleared so middleware doesn't attach it to the error.
@@ -211,6 +211,10 @@ class ToolsArchitectureTest(unittest.IsolatedAsyncioTestCase):
         failed = await photo_tool.ainvoke({})
         self.assertIn("error", failed)
         self.assertIsNone(toolbox.ctx.latest_photo)
+
+        # A failed capture also uses up the turn's attempt.
+        self.assertEqual(await photo_tool.ainvoke({}), duplicate)
+        self.assertEqual(self.device.camera.take_photo.await_count, 2)
 
 
 if __name__ == "__main__":

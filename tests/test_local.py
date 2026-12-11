@@ -484,9 +484,9 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await device.receive()).type, WSMsgType.CLOSE)
             self.assertEqual(self.speech.spoken, [("Good night!", "english")])
             goodbye = next(t["function"] for t in self.requests[0]["tools"] if t["function"]["name"] == "end_conversation")
-            self.assertIn("good night", goodbye["description"])
+            self.assertIn("says goodbye", goodbye["description"])
             self.assertEqual(json.loads(self.requests[1]["messages"][-1]["content"])["message"],
-                             tools.conversation.SUCCESS_MESSAGE)
+                             "You are entering sleep mode.")
 
     async def test_lookup_face(self):
         async with asyncio.timeout(10):

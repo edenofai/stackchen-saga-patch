@@ -12,11 +12,11 @@ def make_take_photo(ctx: ToolContext) -> BaseTool:
     async def take_photo() -> dict:
         """
         Use this to capture one new photo with your camera
-        when needed to to see, identify, or inspect sobjects in the room.
+        when needed to see or inspect objects in the room.
         """
 
         if ctx.photo_taken:
-            logging.warning("take_photo called while a photo is already being taken")
+            logging.warning("take_photo called while a photo is already being taken.")
             return {"error": "You are taking a photo right now. Please wait."}
         
         ctx.photo_taken = True
