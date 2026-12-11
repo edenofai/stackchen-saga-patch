@@ -40,3 +40,15 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../components/smooth_ui_toolkit/CMakeList
     target_link_libraries(head_gesture_test PRIVATE smooth_ui_toolkit Threads::Threads)
     add_test(NAME head_gesture_test COMMAND head_gesture_test)
 endif()
+
+# Both the review images and the eye tests use the rasterizer compiled into the device.
+add_library(saga_eye_art STATIC
+    ../main/stackchan/avatar/skins/saga/eye_art.cpp
+    ../main/stackchan/lipsync/face.cpp)
+target_include_directories(saga_eye_art PUBLIC ../main)
+target_compile_features(saga_eye_art PUBLIC cxx_std_17)
+add_executable(saga_eye_test saga_eye_test.cpp)
+target_link_libraries(saga_eye_test PRIVATE saga_eye_art)
+add_test(NAME saga_eye_test COMMAND saga_eye_test)
+add_executable(saga_face_preview saga_face_preview.cpp)
+target_link_libraries(saga_face_preview PRIVATE saga_eye_art)

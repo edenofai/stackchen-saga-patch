@@ -162,7 +162,10 @@ static void _stackchan_update_task(void* param)
             LvglLockGuard lock;
             GetStackChan().motion().update();
             if (active_tick % 2 == 0 && GetStackChan().hasAvatar()) {
-                GetStackChan().avatar().mouth()._update();  // ticks 2 and 4; the full update covers tick 6
+                auto& avatar = GetStackChan().avatar();
+                avatar.mouth()._update();  // ticks 2 and 4; the full update covers tick 6
+                avatar.leftEye()._update();
+                avatar.rightEye()._update();
             }
             continue;
         }

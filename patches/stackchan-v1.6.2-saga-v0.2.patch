@@ -16,10 +16,10 @@ index 0000000000000000000000000000000000000000..60c6d2248eb1f52c09651d5ab83752d2
 +
 +A flash session is done only when the serial log shows `Activation done` from the new app. If it does not boot, reset the flash chip and then reset the robot with the watchdog.
 diff --git a/firmware/README.md b/firmware/README.md
-index a6223f99f602eaf6c022fd4ff5156ba1c8bcb60f..f16ac37fed72a697163c0b264378054f9993d028 100644
+index a6223f99f602eaf6c022fd4ff5156ba1c8bcb60f..3e6d80b97c3b810f56991f3c51c7bed12a3fdd89 100644
 --- a/firmware/README.md
 +++ b/firmware/README.md
-@@ -1,34 +1,32 @@
+@@ -1,34 +1,40 @@
 +# Build and install Saga firmware
  
 -## Build
@@ -34,46 +34,52 @@ index a6223f99f602eaf6c022fd4ff5156ba1c8bcb60f..f16ac37fed72a697163c0b264378054f
  ```
  
 -### Tool Chains
--
--[ESP-IDF v6.1](https://docs.espressif.com/projects/esp-idf/en/v6.1/esp32s3/index.html)
--
--### Build
 +For a robot with factory assets installed, add `CONFIG_FLASH_NONE_ASSETS=y` to `sdkconfig.defaults.local`. If you reuse an existing `sdkconfig`, check that `CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y` is enabled.
  
--```bash
--idf.py build
+-[ESP-IDF v6.1](https://docs.espressif.com/projects/esp-idf/en/v6.1/esp32s3/index.html)
 +```sh
 +idf.py reconfigure
 +ninja -C build lang_header
 +idf.py app
 +python ../tools/verify_saga_image.py build/stack-chan.bin
- ```
++```
  
--### Host-side tests
+-### Build
 +The build checks speech priority and idle servo polling. The image verifier checks the resulting StackChan binary and prints its SHA-256.
  
--The motion coordinate helpers can be tested without ESP-IDF hardware:
+-```bash
+-idf.py build
+-```
 +## Install on the robot
+ 
+-### Host-side tests
++Back up the flash and identify the active OTA slot. Write the verified `build/stack-chan.bin` to the inactive slot, read it back, and compare those bytes with the same file before selecting that slot for boot. Reboot with the bridge running and open **AI.AGENT** so the robot can confirm the installation. [ESP-IDF OTA tool](https://github.com/espressif/esp-idf/blob/v6.1/components/app_update/otatool.py)
+ 
+-The motion coordinate helpers can be tested without ESP-IDF hardware:
++## Run the firmware tests
  
 -```bash
 -cmake -S tests -B build-host-tests
 -cmake --build build-host-tests
 -ctest --test-dir build-host-tests --output-on-failure
--```
-+Back up the flash and identify the active OTA slot. Write the verified `build/stack-chan.bin` to the inactive slot, read it back, and compare those bytes with the same file before selecting that slot for boot. Reboot with the bridge running and open **AI.AGENT** so the robot can confirm the installation. [ESP-IDF OTA tool](https://github.com/espressif/esp-idf/blob/v6.1/components/app_update/otatool.py)
-+
-+## Run the firmware tests
- 
--### Flash
 +After fetching dependencies, run the gesture, motion math, lip-sync, and battery tests on your computer.
- 
--```bash
--idf.py flash
++
 +```sh
 +cmake -S tests -B build/host-tests
 +cmake --build build/host-tests
 +ctest --test-dir build/host-tests --output-on-failure
  ```
+ 
+-### Flash
++The host build also renders the Saga face at the LCD’s native 320 × 240 resolution. For example, from `firmware/`:
+ 
+-```bash
+-idf.py flash
++```sh
++build/host-tests/saga_face_preview sad 120 > build/sad-quiver.pgm
+ ```
++
++Choose `neutral`, `happy`, `angry`, `sad`, `sleepy`, or `thinking`. The second argument is milliseconds since the emotion changed. The display tints these grayscale frames honey amber. Happy’s squint (200 ms), Sad’s quiver (120 ms), and Sleepy’s slow blink (800 ms) play once on entry. At 5280 ms, Neutral is mid-blink and the other five expressions hold their resting poses. On the robot, random idle glances also belong to Neutral.
 diff --git a/firmware/main/CMakeLists.txt b/firmware/main/CMakeLists.txt
 index d118f7eb6d3b92470835f63d9b8e11e00223feea..b6495649f8b4454b1b75a4bde6a26b4f387d159e 100644
 --- a/firmware/main/CMakeLists.txt
@@ -294,7 +300,7 @@ index 4cd349735553c11a2404de45cfe7faaf3903a367..7dd84b26dcd4724813a0c583c28cc5a1
  
  bool StackChanCamera::StreamCaptures()
 diff --git a/firmware/main/hal/board/stackchan_display.cc b/firmware/main/hal/board/stackchan_display.cc
-index b43b89394ba55cb527c3da0db63e277f58ae2aa1..2d6b1a00de1c3a22682749984b3c45e15ba76021 100644
+index b43b89394ba55cb527c3da0db63e277f58ae2aa1..e965dce60e7901f0637b38ab4cbe86637c2ffce8 100644
 --- a/firmware/main/hal/board/stackchan_display.cc
 +++ b/firmware/main/hal/board/stackchan_display.cc
 @@ -4,6 +4,8 @@
@@ -323,15 +329,16 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..2d6b1a00de1c3a22682749984b3c45e1
      avatar->init(lv_screen_active());
      avatar->getPanel()->onClick().connect([]() {
          static uint32_t last_toggle_tick = 0;
-@@ -267,7 +270,6 @@ void StackChanAvatarDisplay::SetupUI()
+@@ -267,8 +270,6 @@ void StackChanAvatarDisplay::SetupUI()
      });
  
      stackchan.attachAvatar(std::move(avatar));
 -    stackchan.addModifier(std::make_unique<BreathModifier>());
-     blink_modifier_id_ = stackchan.addModifier(std::make_unique<BlinkModifier>());
+-    blink_modifier_id_ = stackchan.addModifier(std::make_unique<BlinkModifier>());
      stackchan.addModifier(std::make_unique<HeadPetModifier>());
      stackchan.addModifier(std::make_unique<ImuEventModifier>());
-@@ -287,7 +289,7 @@ void StackChanAvatarDisplay::SetupUI()
+ 
+@@ -287,7 +288,7 @@ void StackChanAvatarDisplay::SetupUI()
  
  void StackChanAvatarDisplay::LvglLock()
  {
@@ -340,7 +347,7 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..2d6b1a00de1c3a22682749984b3c45e1
          ESP_LOGE("Display", "Failed to lock display");
      }
  }
-@@ -297,25 +299,34 @@ void StackChanAvatarDisplay::LvglUnlock()
+@@ -297,25 +298,34 @@ void StackChanAvatarDisplay::LvglUnlock()
      Unlock();
  }
  
@@ -381,7 +388,7 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..2d6b1a00de1c3a22682749984b3c45e1
  }
  
  void StackChanAvatarDisplay::SetEmotion(const char* emotion)
-@@ -328,10 +339,17 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
+@@ -328,10 +338,17 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
  
      DisplayLockGuard lock(this);
  
@@ -400,7 +407,7 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..2d6b1a00de1c3a22682749984b3c45e1
      // Map emotion string to stackchan::Emotion
      if (strcmp(emotion, "neutral") == 0) {
          avatar.setEmotion(Emotion::Neutral);
-@@ -345,24 +363,17 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
+@@ -345,24 +362,17 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
          avatar.setEmotion(Emotion::Sad);
      } else if (strcmp(emotion, "crying") == 0) {
          avatar.setEmotion(Emotion::Sad);
@@ -430,7 +437,20 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..2d6b1a00de1c3a22682749984b3c45e1
  
      } else if (strcmp(emotion, "doubtful") == 0) {
          avatar.setEmotion(Emotion::Doubt);
-@@ -467,7 +478,7 @@ void StackChanAvatarDisplay::SetTheme(Theme* theme)
+@@ -370,12 +380,6 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
+         ESP_LOGW(TAG, "Unknown emotion: %s, using NEUTRAL", emotion);
+         avatar.setEmotion(Emotion::Neutral);
+     }
+-
+-    // Resync blink modifier base eye weights
+-    auto blink_modifier = static_cast<BlinkModifier*>(stackchan.getModifier(blink_modifier_id_));
+-    if (blink_modifier) {
+-        blink_modifier->resyncEyeWeights();
+-    }
+ }
+ 
+ void StackChanAvatarDisplay::SetChatMessage(const char* role, const char* content)
+@@ -467,7 +471,7 @@ void StackChanAvatarDisplay::SetTheme(Theme* theme)
  
  #include <hal/board/hal_bridge.h>
  static bool _is_xiaozhi_ready = false;
@@ -439,7 +459,7 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..2d6b1a00de1c3a22682749984b3c45e1
  bool hal_bridge::is_xiaozhi_ready()
  {
      return _is_xiaozhi_ready;
-@@ -492,80 +503,46 @@ void StackChanAvatarDisplay::SetStatus(const char* status)
+@@ -492,80 +496,46 @@ void StackChanAvatarDisplay::SetStatus(const char* status)
  
      DisplayLockGuard lock(this);
  
@@ -503,8 +523,10 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..2d6b1a00de1c3a22682749984b3c45e1
          GetHAL().refreshRgb();
 -    } else {
 -        avatar.setSpeech(status);
--    }
--
+     }
++    // Status labels stay off the speech bubble: errors reach it through Alert() with their own
++    // message, and a bare "Connecting..." flashed there on every wake.
+ 
 -    if (is_idle) {
 -        // Start idle motion
 -        ESP_LOGW(TAG, "Start idle motion");
@@ -533,10 +555,8 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..2d6b1a00de1c3a22682749984b3c45e1
 -        // }
 -
 -        _is_xiaozhi_idle = false;
-     }
-+    // Status labels stay off the speech bubble: errors reach it through Alert() with their own
-+    // message, and a bare "Connecting..." flashed there on every wake.
- 
+-    }
+-
 -    // Clear sleep state
 -    if (is_sleeping_) {
 -        avatar.setSpeech("");
@@ -547,10 +567,18 @@ index b43b89394ba55cb527c3da0db63e277f58ae2aa1..2d6b1a00de1c3a22682749984b3c45e1
  
  void StackChanAvatarDisplay::ShowNotification(const char* notification, int duration_ms)
 diff --git a/firmware/main/hal/board/stackchan_display.h b/firmware/main/hal/board/stackchan_display.h
-index f16f1f3eae12efa5423fc83a784502fa876021e4..1a6ad5d6c9b90938dff615ff6bc935d82fe1b711 100644
+index f16f1f3eae12efa5423fc83a784502fa876021e4..1c4499dd62d12fb47e5c5843da317b8557bef3f1 100644
 --- a/firmware/main/hal/board/stackchan_display.h
 +++ b/firmware/main/hal/board/stackchan_display.h
-@@ -25,7 +25,7 @@ private:
+@@ -17,7 +17,6 @@ private:
+     int speaking_modifier_id_           = -1;
+     int idle_motion_modifier_id_        = -1;
+     int idle_expression_modifier_id_    = -1;
+-    int blink_modifier_id_              = -1;
+     bool is_sleeping_                   = false;
+     uint8_t idle_motion_level_          = 2;
+ 
+@@ -25,7 +24,7 @@ private:
      esp_timer_handle_t preview_timer_                = nullptr;
      std::unique_ptr<LvglImage> preview_image_cached_ = nullptr;
  
@@ -560,10 +588,10 @@ index f16f1f3eae12efa5423fc83a784502fa876021e4..1a6ad5d6c9b90938dff615ff6bc935d8
  protected:
      virtual bool Lock(int timeout_ms = 0) override;
 diff --git a/firmware/main/hal/hal.cpp b/firmware/main/hal/hal.cpp
-index 3ca8a143910f2dfc8aa9b7cfddc59f5d3e6413e5..3bf7770b12b76410bc9e5e8025f3d64fc71f3139 100644
+index 3ca8a143910f2dfc8aa9b7cfddc59f5d3e6413e5..485c4a8114ae3b44f366935cd751f541ea444711 100644
 --- a/firmware/main/hal/hal.cpp
 +++ b/firmware/main/hal/hal.cpp
-@@ -145,18 +145,31 @@ void Hal::xiaozhi_board_init()
+@@ -145,18 +145,34 @@ void Hal::xiaozhi_board_init()
  static void _stackchan_update_task(void* param)
  {
      bool is_setup_done = false;
@@ -591,7 +619,10 @@ index 3ca8a143910f2dfc8aa9b7cfddc59f5d3e6413e5..3bf7770b12b76410bc9e5e8025f3d64f
 +            LvglLockGuard lock;
 +            GetStackChan().motion().update();
 +            if (active_tick % 2 == 0 && GetStackChan().hasAvatar()) {
-+                GetStackChan().avatar().mouth()._update();  // ticks 2 and 4; the full update covers tick 6
++                auto& avatar = GetStackChan().avatar();
++                avatar.mouth()._update();  // ticks 2 and 4; the full update covers tick 6
++                avatar.leftEye()._update();
++                avatar.rightEye()._update();
 +            }
 +            continue;
          }
@@ -602,7 +633,7 @@ index 3ca8a143910f2dfc8aa9b7cfddc59f5d3e6413e5..3bf7770b12b76410bc9e5e8025f3d64f
          GetStackChan().update();
  
          if (!hal_bridge::is_xiaozhi_ready()) {
-@@ -178,9 +191,12 @@ static void _stackchan_update_task(void* param)
+@@ -178,9 +194,12 @@ static void _stackchan_update_task(void* param)
  
  void Hal::startXiaozhi()
  {
@@ -741,12 +772,268 @@ index 0000000000000000000000000000000000000000..9353301f431e55c5b86bf3cadcc0daab
 +if(index EQUAL -1)
 +    message(FATAL_ERROR "Saga requires bounded idle servo polling and a torque check before a motion read.")
 +endif()
+diff --git a/firmware/main/stackchan/avatar/skins/saga/eye_art.cpp b/firmware/main/stackchan/avatar/skins/saga/eye_art.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..c2db6de462a7d2ec4fcb819aa6c0b9a7cb869e46
+--- /dev/null
++++ b/firmware/main/stackchan/avatar/skins/saga/eye_art.cpp
+@@ -0,0 +1,214 @@
++/* SPDX-License-Identifier: MIT */
++#include "eye_art.h"
++#include <algorithm>
++#include <cmath>
++
++namespace stackchan::avatar::eye {
++using lipsync::Point;
++namespace {
++
++// Each contour begins at the outer corner, with positive x toward the nose.
++// The start point is followed by three control points per cubic segment.
++struct Contour {
++    int segments;
++    Point points[16];
++};
++
++// clang-format off
++constexpr Contour kNeutral = {4, {
++    {-16, 1},
++    {-16, -9}, {-11, -17}, {-1, -17},
++    {9, -18}, {16, -11}, {16, 0},
++    {17, 10}, {10, 17}, {1, 17},
++    {-10, 18}, {-16, 11}, {-16, 1},
++}};
++constexpr Contour kHappy = {5, {
++    {-22, 4},
++    {-22, -2}, {-15, -14}, {-5, -16},
++    {6, -18}, {16, -9}, {19, 1},
++    {20, 6}, {17, 8}, {14, 4},
++    {7, -4}, {0, -10}, {-8, -6},
++    {-15, -4}, {-20, 9}, {-22, 4},
++}};
++constexpr Contour kAngry = {4, {
++    {-19, -12},
++    {-19, -15}, {-12, -13}, {-3, -9},
++    {5, -5}, {12, -1}, {18, 0},
++    {18, 8}, {10, 13}, {1, 13},
++    {-11, 13}, {-19, 4}, {-19, -12},
++}};
++constexpr Contour kSad = {4, {
++    {-17, 3},
++    {-16, -1}, {-7, 0}, {0, -6},
++    {6, -11}, {9, -15}, {13, -14},
++    {18, -11}, {18, 8}, {7, 15},
++    {-5, 22}, {-20, 14}, {-17, 3},
++}};
++constexpr Contour kSleepy = {4, {
++    {-15.5, 8},
++    {-15.5, 5.8}, {-11, 5.7}, {-6, 5.6},
++    {2, 5.4}, {14.5, 2.5}, {15.5, 5.7},
++    {17, 10}, {9, 16}, {2, 16},
++    {-6, 16.5}, {-15.5, 13}, {-15.5, 8},
++}};
++constexpr Contour kCurious = {4, {
++    {-16, 0},
++    {-16, -11}, {-10, -18}, {0, -18},
++    {10, -18}, {16, -10}, {16, 0},
++    {16, 11}, {9, 17}, {0, 17},
++    {-10, 17}, {-16, 11}, {-16, 0},
++}};
++constexpr Contour kSquint = {4, {
++    {-18, -1},
++    {-16, -8}, {-9, -9}, {-1, -9},
++    {8, -9}, {13, -8}, {17, -6},
++    {18, 3}, {12, 12}, {2, 13},
++    {-9, 14}, {-18, 8}, {-18, -1},
++}};
++constexpr Contour kHappyGesture = {5, {
++    {-21, 3},
++    {-20, -3}, {-14, -13}, {-5, -15},
++    {5, -17}, {14, -9}, {17, -1},
++    {19, 4}, {16, 6}, {13, 3},
++    {6, -4}, {0, -11}, {-8, -9},
++    {-15, -7}, {-19, 6}, {-21, 3},
++}};
++constexpr Contour kSadGesture = {4, {
++    {-17, 3},
++    {-16, -1}, {-7, 0}, {0, -6},
++    {6, -11}, {9, -15}, {13, -14},
++    {18, -11}, {18, 6}, {7, 11.5},
++    {-5, 18}, {-20, 12}, {-17, 3},
++}};
++constexpr Contour kSleepyGesture = {4, {
++    {-17, 1},
++    {-17, -1}, {-11, 6}, {-4, 8},
++    {4, 11}, {12, 7}, {16, 3},
++    {17, 7}, {10, 13}, {2, 14},
++    {-7, 15}, {-15, 8}, {-17, 1},
++}};
++
++// clang-format on
++
++struct Look {
++    const Contour& rest;
++    const Contour& gesture;
++    float spacing, level;
++    float pupilX, pupilY, rx, ry;
++};
++
++const Look& LookFor(Emotion mood, bool left)
++{
++    static constexpr Look looks[] = {
++        {kNeutral, kNeutral, 60, 99, 1.2f, 0, 8.7f, 10}, {kHappy, kHappyGesture, 55, 98, 1, -5, 7.2f, 5.8f},
++        {kAngry, kAngry, 52, 102, 4.5f, 1, 6.1f, 7.6f},  {kSad, kSadGesture, 59, 101, 2.8f, 6.4f, 9.3f, 10.2f},
++        {kSquint, kSquint, 60, 99, 0, 0, 6.8f, 6.9f},    {kSleepy, kSleepyGesture, 59, 101, 0, 9.2f, 7.4f, 5.4f},
++    };
++    static constexpr Look curious = {kCurious, kCurious, 59, 94, 0, 0, 8.3f, 9.1f};
++    if (mood == Emotion::Doubt && !left) return curious;
++    return looks[static_cast<int>(mood)];
++}
++
++float Ease(float t)
++{
++    t = std::clamp(t, 0.f, 1.f);
++    return t * t * (3 - 2 * t);
++}
++
++float Pulse(float t, int close, int reopen, int release)
++{
++    return Ease(t / close) * (1 - Ease((t - reopen) / release));
++}
++
++// One pixel of antialiasing at the ellipse edge. Clip the pupil and catchlight together to the lid.
++float Ellipse(float dx, float dy, float rx, float ry)
++{
++    const float x = dx / rx, y = dy / ry;
++    return std::clamp(.5f + (1 - x * x - y * y) * std::min(rx, ry) * .5f, 0.f, 1.f);
++}
++
++}  // namespace
++
++Frame Sample(Emotion mood, bool left, uint32_t elapsedMs, int weight, int gazeX, int gazeY)
++{
++    if (mood == Emotion::Doubt) return {mood, left, 0, 0, 0, 0};
++    const uint32_t t = elapsedMs / 40 * 40;
++    float gesture    = 0;
++    float blink      = 1.f - std::clamp(weight, 0, 100) / 100.f;
++    if (mood == Emotion::Sleepy && t < 1520) {
++        gesture = Pulse(static_cast<float>(t) - (left ? 0 : 115), 620, 850, 530);
++    } else if (mood == Emotion::Happy && t < 600) {
++        gesture = Pulse(t, 180, 255, 340);
++    } else if (mood == Emotion::Sad && t < 720) {
++        const float dt   = std::max(0.f, static_cast<float>(t) - (left ? 0 : 35));
++        const float wave = std::sin(3.14159265f * dt / 245);
++        gesture          = wave * wave * (1 - Ease((dt - 110) / 570));
++    } else if (mood == Emotion::Neutral && t >= 5200) {
++        const uint32_t phase = (t - 5200) % 5600;
++        if (phase < 280) blink = std::max(blink, Pulse(phase, 80, 120, 160));
++    }
++    return {mood, left, static_cast<int>(gesture * 255 + .5f), static_cast<int>(blink * 255 + .5f), gazeX, gazeY};
++}
++
++Point Center(const Frame& frame)
++{
++    const Look& look = LookFor(frame.emotion, frame.left);
++    return {160 + (frame.left ? -look.spacing : look.spacing),
++            look.level + (frame.emotion == Emotion::Sleepy && frame.left ? 1 : 0)};
++}
++
++lipsync::Box Draw(const Frame& frame, uint8_t* pixels, int stride)
++{
++    const Look& look    = LookFor(frame.emotion, frame.left);
++    const float gesture = frame.gesture / 255.f, blink = frame.blink / 255.f;
++    const float scale  = frame.emotion == Emotion::Sad ? .90f : 1.f;
++    const float sx     = frame.left ? scale : -scale;
++    const float sy     = frame.emotion == Emotion::Sleepy && frame.left ? .90f : scale;
++    const float lift   = frame.emotion == Emotion::Happy ? -2.5f * gesture : 0;
++    const float origin = kTile / 2;
++
++    Point knots[16];
++    for (int i = 0; i <= 3 * look.rest.segments; ++i) {
++        const Point& a = look.rest.points[i];
++        const Point& b = look.gesture.points[i];
++        knots[i]       = {a.x + gesture * (b.x - a.x), a.y + gesture * (b.y - a.y)};
++    }
++    constexpr int steps = 7;
++    Point outline[5 * steps];
++    int count = 0;
++    for (int seg = 0; seg < look.rest.segments; ++seg) {
++        const Point* p = &knots[seg * 3];
++        for (int i = 0; i < steps; ++i) {
++            const float t = static_cast<float>(i) / steps, s = 1 - t;
++            const float a = s * s * s, b = 3 * s * s * t, c = 3 * s * t * t, d = t * t * t;
++            const float x = a * p[0].x + b * p[1].x + c * p[2].x + d * p[3].x;
++            float y       = a * p[0].y + b * p[1].y + c * p[2].y + d * p[3].y;
++            // A normal blink finishes as a slim curved lid and reopens to this emotion's contour.
++            y += blink * (6.f - .008f * x * x - .91f * y);
++            outline[count++] = {origin + sx * x, origin + sy * y + lift};
++        }
++    }
++    const auto box      = lipsync::Fill(outline, count, pixels, stride, kTile);
++    const bool thinking = frame.emotion == Emotion::Doubt;
++    const float travel  = frame.emotion == Emotion::Happy ? 4 : frame.emotion == Emotion::Sleepy ? -4 : 0;
++    const float px      = origin + sx * look.pupilX + (thinking ? -6.7f : frame.gazeX);
++    const float py      = origin + sy * (look.pupilY + travel * gesture) + lift + (thinking ? -4.8f : frame.gazeY);
++    const float rx = scale * look.rx, ry = sy * look.ry;
++    const float glint      = scale * (frame.emotion == Emotion::Sleepy ? 1.35f : 1.9f);
++    const float visibility = 1 - Ease((blink - .7f) / .3f);
++    if (visibility > 0) {
++        for (int y = box.top; y < box.bottom; ++y) {
++            for (int x = box.left; x < box.right; ++x) {
++                auto& alpha    = pixels[y * stride + x];
++                const float dx = x + .5f - px, dy = y + .5f - py;
++                if (!alpha || std::abs(dx) > rx + 1 || std::abs(dy) > ry + 1) continue;
++                const float pupil = Ellipse(dx, dy, rx, ry);
++                const float light = Ellipse(dx + .34f * rx, dy + .35f * ry, glint, glint);
++                alpha             = static_cast<uint8_t>(alpha * (1 - visibility * pupil * (1 - light)) + .5f);
++            }
++        }
++    }
++    return box;
++}
++
++}  // namespace stackchan::avatar::eye
+diff --git a/firmware/main/stackchan/avatar/skins/saga/eye_art.h b/firmware/main/stackchan/avatar/skins/saga/eye_art.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..4e0f33b0e591fc741d0b7994e0404ed277ee09ba
+--- /dev/null
++++ b/firmware/main/stackchan/avatar/skins/saga/eye_art.h
+@@ -0,0 +1,30 @@
++/* SPDX-License-Identifier: MIT */
++#pragma once
++
++#include "../../avatar/elements/emotion.h"
++#include <stackchan/lipsync/face.h>
++
++namespace stackchan::avatar::eye {
++
++constexpr int kTile = 48;
++
++struct Frame {
++    Emotion emotion;
++    bool left;
++    int gesture, blink;  // 0..255
++    int gazeX, gazeY;    // pupil offset in screen pixels
++
++    bool operator==(const Frame& other) const
++    {
++        return emotion == other.emotion && left == other.left && gesture == other.gesture && blink == other.blink &&
++               gazeX == other.gazeX && gazeY == other.gazeY;
++    }
++};
++
++// Elapsed time drives Neutral's idle blink or the selected expression's one-time gesture.
++Frame Sample(Emotion emotion, bool left, uint32_t elapsedMs, int weight = 100, int gazeX = 0, int gazeY = 0);
++lipsync::Point Center(const Frame& frame);
++// Clear the previous footprint before drawing into the tile.
++lipsync::Box Draw(const Frame& frame, uint8_t* pixels, int stride);
++
++}  // namespace stackchan::avatar::eye
 diff --git a/firmware/main/stackchan/avatar/skins/saga/saga.cpp b/firmware/main/stackchan/avatar/skins/saga/saga.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..de2c34fa214eacb760a2dd93d6a07766a824d29d
+index 0000000000000000000000000000000000000000..059b48d069d3525c3801c944baef391a10e35a61
 --- /dev/null
 +++ b/firmware/main/stackchan/avatar/skins/saga/saga.cpp
-@@ -0,0 +1,344 @@
+@@ -0,0 +1,232 @@
 +/*
 + * SPDX-License-Identifier: MIT
 + */
@@ -768,20 +1055,7 @@ index 0000000000000000000000000000000000000000..de2c34fa214eacb760a2dd93d6a07766
 +
 +constexpr int kFaceWidth = 320, kFaceHeight = 240;
 +
-+// Eyes: the stock skin's places and sizes.
-+constexpr int kEyeX = 70, kEyeY = -16;  // from the middle of the face
-+constexpr int kEyeBox = 32, kEyeSize = 20;
-+constexpr int kReach  = 16;  // pixels a feature moves at position 100
-+
-+// Thinking: both eyes up and aside, the far one narrowed, each turned a little outward, under a brow.
-+constexpr int kThinkX = 9, kThinkY = -5;
-+constexpr int kThinkLid[]  = {95, 82};  // left, right
-+constexpr int kThinkTurn   = 50;        // tenths of a degree
-+constexpr float kBrowThick = 3.4f;
-+constexpr Point kBrows[][3] = {{{80, 82}, {88, 80}, {98, 86}}, {{222, 90}, {232, 84}, {240, 86}}};
-+
-+// Weight and turn of the left eye for each emotion, as in the stock skin. The right eye turns the other way.
-+constexpr int kEyeLooks[][2] = {{100, 0}, {72, 1550}, {70, 450}, {70, -400}, {100, 0}, {35, -50}};
++constexpr int kReach = 16;  // pixels a feature moves at position 100
 +
 +// Mouth: its picture, and where the middle of a neutral mouth sits in it.
 +constexpr int kMouthLeft = 104, kMouthTop = 116, kMouthWidth = 112, kMouthHeight = 72;
@@ -813,10 +1087,24 @@ index 0000000000000000000000000000000000000000..de2c34fa214eacb760a2dd93d6a07766
 +    _pannel->setBgColor(kBlack);
 +    _pannel->removeFlag(LV_OBJ_FLAG_SCROLLABLE);
 +
-+    _key_elements.leftEye      = std::make_unique<SagaEye>(_pannel->get(), true);
-+    _key_elements.rightEye     = std::make_unique<SagaEye>(_pannel->get(), false);
++    const uint32_t now = esp_timer_get_time() / 1000;
++
++    _key_elements.leftEye      = std::make_unique<SagaEye>(_pannel->get(), true, now);
++    _key_elements.rightEye     = std::make_unique<SagaEye>(_pannel->get(), false, now);
 +    _key_elements.mouth        = std::make_unique<SagaMouth>(_pannel->get());
 +    _key_elements.speechBubble = std::make_unique<DefaultSpeechBubble>(_pannel->get(), kAmber, kBlack, font);
++}
++
++void SagaAvatar::setEmotion(const Emotion& emotion)
++{
++    if (getEmotion() == Emotion::Neutral && emotion != Emotion::Neutral) {
++        // A neutral idle glance can still be held when the new expression arrives.
++        leftEye().setPosition({0, 0});
++        rightEye().setPosition({0, 0});
++        mouth().setPosition({0, 0});
++        mouth().setRotation(0);
++    }
++    Avatar::setEmotion(emotion);
 +}
 +
 +Container* SagaAvatar::getPanel() const
@@ -841,6 +1129,8 @@ index 0000000000000000000000000000000000000000..de2c34fa214eacb760a2dd93d6a07766
 +    lv_canvas_set_draw_buf(_canvas, _buffer);
 +    lv_obj_set_style_image_recolor(_canvas, kAmber, 0);
 +    lv_obj_set_style_image_recolor_opa(_canvas, LV_OPA_COVER, 0);
++    lv_obj_set_style_transform_pivot_x(_canvas, width / 2, 0);
++    lv_obj_set_style_transform_pivot_y(_canvas, height / 2, 0);
 +    lv_obj_align(_canvas, LV_ALIGN_CENTER, _x, _y);
 +}
 +
@@ -886,6 +1176,13 @@ index 0000000000000000000000000000000000000000..de2c34fa214eacb760a2dd93d6a07766
 +    lv_obj_set_pos(_canvas, _x + x, _y + y);
 +}
 +
++void SagaLayer::setTransform(int scale, int rotation)
++{
++    lv_obj_set_style_transform_scale_x(_canvas, scale, 0);
++    lv_obj_set_style_transform_scale_y(_canvas, scale, 0);
++    lv_obj_set_style_transform_rotation(_canvas, rotation, 0);
++}
++
 +void SagaLayer::setHidden(bool hidden)
 +{
 +    if (hidden == lv_obj_has_flag(_canvas, LV_OBJ_FLAG_HIDDEN)) {
@@ -896,128 +1193,6 @@ index 0000000000000000000000000000000000000000..de2c34fa214eacb760a2dd93d6a07766
 +    } else {
 +        lv_obj_remove_flag(_canvas, LV_OBJ_FLAG_HIDDEN);
 +    }
-+}
-+
-+/* -------------------------------------------------------------------------- */
-+/*                                    Eyes                                    */
-+/* -------------------------------------------------------------------------- */
-+SagaEye::SagaEye(lv_obj_t* parent, bool isLeftEye) : _is_left_eye(isLeftEye)
-+{
-+    _container = std::make_unique<Container>(parent);
-+    _container->setRadius(0);
-+    _container->setAlign(LV_ALIGN_CENTER);
-+    _container->setBorderWidth(0);
-+    _container->setBgOpa(0);
-+    _container->removeFlag(LV_OBJ_FLAG_SCROLLABLE);
-+    _container->setPadding(0, 0, 0, 0);
-+    _container->setTransformPivot(kEyeBox / 2, kEyeBox / 2);
-+    _container->setSize(kEyeBox, kEyeBox);
-+
-+    _eye = std::make_unique<Container>(_container->get());
-+    _eye->setRadius(LV_RADIUS_CIRCLE);
-+    _eye->align(LV_ALIGN_CENTER, 0, 0);
-+    _eye->setBorderWidth(0);
-+    _eye->setBgColor(kAmber);
-+    _eye->removeFlag(LV_OBJ_FLAG_SCROLLABLE);
-+
-+    _eyelid = std::make_unique<Container>(_container->get());
-+    _eyelid->setRadius(0);
-+    _eyelid->align(LV_ALIGN_CENTER, 0, 0);
-+    _eyelid->setBorderWidth(0);
-+    _eyelid->setBgColor(kBlack);
-+    _eyelid->removeFlag(LV_OBJ_FLAG_SCROLLABLE);
-+
-+    // The brow, in a picture just large enough to hold it.
-+    Point stroke[kStrokePoints];
-+    const Point* brow = kBrows[isLeftEye ? 0 : 1];
-+    StrokeOutline(brow[0], brow[1], brow[2], kBrowThick, stroke);
-+    float left = stroke[0].x, right = left, top = stroke[0].y, bottom = top;
-+    for (const Point& point : stroke) {
-+        left   = std::min(left, point.x);
-+        right  = std::max(right, point.x);
-+        top    = std::min(top, point.y);
-+        bottom = std::max(bottom, point.y);
-+    }
-+    const int x = static_cast<int>(left) - 1, y = static_cast<int>(top) - 1;
-+    const int width = (static_cast<int>(right) + 3 - x) & ~1, height = (static_cast<int>(bottom) + 3 - y) & ~1;
-+    for (Point& point : stroke) {
-+        point = {point.x - x, point.y - y};
-+    }
-+    _brow = std::make_unique<SagaLayer>(parent, x, y, width, height);
-+    Fill(stroke, kStrokePoints, _brow->pixels(), _brow->stride(), height);
-+
-+    _weight = 100;
-+    show();
-+}
-+
-+void SagaEye::setPosition(const Vector2i& position)
-+{
-+    Element::setPosition(position);
-+    show();
-+}
-+
-+void SagaEye::setWeight(int weight)
-+{
-+    Feature::setWeight(weight);
-+    show();
-+}
-+
-+void SagaEye::setRotation(int rotation)
-+{
-+    Element::setRotation(rotation);
-+    _turn = rotation;
-+    show();
-+}
-+
-+void SagaEye::setEmotion(const Emotion& emotion)
-+{
-+    if (getIgnoreEmotion()) {
-+        return;
-+    }
-+    const auto& look = kEyeLooks[static_cast<int>(emotion)];
-+    _thinking        = emotion == Emotion::Doubt;
-+    _weight          = look[0];
-+    _turn            = _is_left_eye ? look[1] : -look[1];
-+    show();
-+}
-+
-+void SagaEye::setVisible(bool visible)
-+{
-+    Element::setVisible(visible);
-+    _container->setHidden(!visible);
-+    show();
-+}
-+
-+void SagaEye::setSize(int size)
-+{
-+    Feature::setSize(size);
-+    show();
-+}
-+
-+void SagaEye::show()
-+{
-+    // What the blink and gaze ask for is remembered while thinking, and shown again afterwards.
-+    const int side = _is_left_eye ? -1 : 1;
-+    int x = side * kEyeX, y = kEyeY, size = kEyeSize, lid = _weight, turn = _turn;
-+    if (_thinking) {
-+        x += kThinkX;
-+        y += kThinkY;
-+        lid  = kThinkLid[_is_left_eye ? 0 : 1];
-+        turn = side * kThinkTurn;
-+    } else {
-+        x += map_range(_position.x, -100, 100, -kReach, kReach);
-+        y += map_range(_position.y, -100, 100, -kReach, kReach);
-+        size = map_range(_size, -100, 100, 8, kEyeBox);
-+    }
-+    _eye->setSize(size, size);
-+    _eyelid->setSize(size, size);
-+    _eyelid->setY(-size * lid / 100);
-+    _container->setPos(x, y);
-+    if (turn != _shown_turn) {  // a restyle redraws the eye even when nothing changed
-+        _container->setRotation(turn);
-+        _shown_turn = turn;
-+    }
-+    _brow->setHidden(!_thinking || !_visible);
 +}
 +
 +/* -------------------------------------------------------------------------- */
@@ -1093,25 +1268,25 @@ index 0000000000000000000000000000000000000000..de2c34fa214eacb760a2dd93d6a07766
 +}
 diff --git a/firmware/main/stackchan/avatar/skins/saga/saga.h b/firmware/main/stackchan/avatar/skins/saga/saga.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..a72d3a45fad283d75a2ada8fa8ab49ce4ea9f08a
+index 0000000000000000000000000000000000000000..74a4fa5dca28e68874dc664e206d848637fb33aa
 --- /dev/null
 +++ b/firmware/main/stackchan/avatar/skins/saga/saga.h
-@@ -0,0 +1,102 @@
+@@ -0,0 +1,93 @@
 +/*
-+ * Saga's face for AI.AGENT: honey-amber eyes, a mouth that shapes each sound as the speaker plays it, and a
-+ * Thinking look with the eyes up and aside under two brows.
++ * Saga's honey-amber face for AI.AGENT.
 + *
 + * SPDX-License-Identifier: MIT
 + */
 +#pragma once
 +#include "../default/default.h"
-+#include <stackchan/lipsync/face.h>
++#include "eye_art.h"
 +
 +namespace stackchan::avatar {
 +
 +class SagaAvatar : public Avatar {
 +public:
 +    void init(lv_obj_t* parent, const lv_font_t* font = &lv_font_montserrat_16);
++    void setEmotion(const Emotion& emotion) override;
 +    uitk::lvgl_cpp::Container* getPanel() const;
 +
 +private:
@@ -1134,6 +1309,7 @@ index 0000000000000000000000000000000000000000..a72d3a45fad283d75a2ada8fa8ab49ce
 +    void redraw(const lipsync::Box& box);  // the pixels in box changed
 +    void move(int x, int y);               // from where it was made
 +    void setHidden(bool hidden);
++    void setTransform(int scale, int rotation);
 +
 +private:
 +    lv_obj_t* _canvas;
@@ -1141,33 +1317,23 @@ index 0000000000000000000000000000000000000000..a72d3a45fad283d75a2ada8fa8ab49ce
 +    int _x, _y;
 +};
 +
-+/**
-+ * @brief The stock eye in amber. While thinking it holds one look, whatever else moves the eyes
-+ *
-+ */
 +class SagaEye : public Feature {
 +public:
-+    SagaEye(lv_obj_t* parent, bool isLeftEye);
-+
-+    void setPosition(const uitk::Vector2i& position) override;
-+    void setWeight(int weight) override;
-+    void setRotation(int rotation) override;
++    SagaEye(lv_obj_t* parent, bool left, uint32_t now);
 +    void setEmotion(const Emotion& emotion) override;
++    Emotion getEmotion() const override { return _emotion; }
 +    void setVisible(bool visible) override;
-+    void setSize(int size) override;
++    void _update() override;
 +
 +private:
-+    void show();
-+
-+    bool _is_left_eye;
-+    bool _thinking = false;
-+    int _turn      = 0;  // tenths of a degree clockwise, as asked for
-+    int _shown_turn = 0;
-+
-+    std::unique_ptr<uitk::lvgl_cpp::Container> _container;
-+    std::unique_ptr<uitk::lvgl_cpp::Container> _eye;
-+    std::unique_ptr<uitk::lvgl_cpp::Container> _eyelid;
-+    std::unique_ptr<SagaLayer> _brow;
++    SagaLayer _layer;
++    bool _left;
++    Emotion _emotion = Emotion::Neutral;
++    uint32_t _entered;
++    eye::Frame _drawn{};
++    bool _dirty = true;
++    lipsync::Box _box{};
++    int _x = 0, _y = 0, _scale = 256, _turn = 0;
 +};
 +
 +/**
@@ -1199,9 +1365,75 @@ index 0000000000000000000000000000000000000000..a72d3a45fad283d75a2ada8fa8ab49ce
 +};
 +
 +}  // namespace stackchan::avatar
+diff --git a/firmware/main/stackchan/avatar/skins/saga/saga_eye.cpp b/firmware/main/stackchan/avatar/skins/saga/saga_eye.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..029c14483b7e1571e917717a4980175e3b0093fe
+--- /dev/null
++++ b/firmware/main/stackchan/avatar/skins/saga/saga_eye.cpp
+@@ -0,0 +1,60 @@
++/* SPDX-License-Identifier: MIT */
++#include "saga.h"
++#include <esp_timer.h>
++
++namespace stackchan::avatar {
++
++SagaEye::SagaEye(lv_obj_t* parent, bool left, uint32_t now)
++    : _layer(parent, 160 - eye::kTile / 2, 120 - eye::kTile / 2, eye::kTile, eye::kTile), _left(left), _entered(now)
++{
++    _weight = 100;
++    _update();
++}
++
++void SagaEye::setEmotion(const Emotion& emotion)
++{
++    if (getIgnoreEmotion() || emotion == _emotion) return;
++    _emotion = emotion;
++    _entered = esp_timer_get_time() / 1000;
++    _update();
++}
++
++void SagaEye::setVisible(bool visible)
++{
++    Element::setVisible(visible);
++    if (visible) _update();
++    _layer.setHidden(!visible);
++}
++
++void SagaEye::_update()
++{
++    if (!_visible) return;
++    const uint32_t now = esp_timer_get_time() / 1000;
++    const auto frame   = eye::Sample(_emotion, _left, now - _entered, _weight, _position.x / 25, _position.y / 25);
++    const bool held    = _emotion == Emotion::Doubt;
++    const auto center  = eye::Center(frame);
++    const int x        = static_cast<int>(center.x) - 160 + (held ? 0 : _position.x * 16 / 100);
++    const int y        = static_cast<int>(center.y) - 120 + (held ? 0 : _position.y * 16 / 100);
++    if (x != _x || y != _y) {
++        _layer.move(x, y);
++        _x = x;
++        _y = y;
++    }
++    const int scale = held ? 256 : 256 + _size * 154 / 100;
++    const int turn  = held ? 0 : _rotation;
++    if (scale != _scale || turn != _turn) {
++        _layer.setTransform(scale, turn);
++        _scale = scale;
++        _turn  = turn;
++    }
++    if (!_dirty && frame == _drawn) return;
++    const auto before = _box;
++    _layer.clear(before);
++    _box = eye::Draw(frame, _layer.pixels(), _layer.stride());
++    _layer.redraw(before);
++    _layer.redraw(_box);
++    _drawn = frame;
++    _dirty = false;
++}
++
++}  // namespace stackchan::avatar
 diff --git a/firmware/main/stackchan/lipsync/face.cpp b/firmware/main/stackchan/lipsync/face.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..668d07a7ae9c9eb442a26a26c90e684ed574057a
+index 0000000000000000000000000000000000000000..350832c3487e430e2f8b149e61f181878bd701c6
 --- /dev/null
 +++ b/firmware/main/stackchan/lipsync/face.cpp
 @@ -0,0 +1,172 @@
@@ -1242,7 +1474,7 @@ index 0000000000000000000000000000000000000000..668d07a7ae9c9eb442a26a26c90e684e
 +    {12, 0, 5, 0, -1},    // Happy: a smile
 +    {-2, 0, -6, 0, -1},   // Angry: pressed
 +    {-10, 0, -4, 0, 2},   // Sad: a frown
-+    {-1, -1, -24, 6, 1},  // Doubt: short, off to one side, a little askew
++    {-1, 1, -24, -6, 1},  // Doubt: short, off to one side, a little askew
 +    {0, 0, -12, 0, 3},    // Sleepy: small and low
 +};
 +
@@ -1554,6 +1786,30 @@ index 0000000000000000000000000000000000000000..5b56a1ca0f834970d2dd069c8bcb57a4
 +}
 +
 +}  // namespace stackchan::lipsync
+diff --git a/firmware/main/stackchan/modifiers/idle_expression.h b/firmware/main/stackchan/modifiers/idle_expression.h
+index 91395e8ed87371e29797b041980307b4dc693e64..2beadf6255ef7e9041ddd1d13280e6778d2aa0b5 100644
+--- a/firmware/main/stackchan/modifiers/idle_expression.h
++++ b/firmware/main/stackchan/modifiers/idle_expression.h
+@@ -26,7 +26,9 @@ public:
+ 
+     void _update(Modifiable& stackchan) override
+     {
+-        if (!stackchan.hasAvatar() || stackchan.avatar().isModifyLocked()) {
++        if (!stackchan.hasAvatar()) return;
++        auto& face = stackchan.avatar();
++        if (face.isModifyLocked() || face.getEmotion() != avatar::Emotion::Neutral) {
+             return;
+         }
+ 
+@@ -36,7 +38,7 @@ public:
+         }
+ 
+         // 执行随机微表情
+-        perform_idle_emotion(stackchan.avatar());
++        perform_idle_emotion(face);
+ 
+         // 计算下一次触发时间
+         uint32_t delay = Random::getInstance().getInt(_interval_min, _interval_max);
 diff --git a/firmware/main/stackchan/motion/motion.cpp b/firmware/main/stackchan/motion/motion.cpp
 index 21e54683bcf08b8f9b5754e3e4cc87c0589cf62d..7380bd84ae7fda88711938888f9cc89edec269da 100644
 --- a/firmware/main/stackchan/motion/motion.cpp
@@ -3204,10 +3460,10 @@ index e0b4d516893a8067459327540d37c5c4ef94f592..99393fa92690b6a77b310e8351acb02e
  CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
  CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
 diff --git a/firmware/tests/CMakeLists.txt b/firmware/tests/CMakeLists.txt
-index df2ecb5341eeec8ee573c290365eb3d49187f3ef..94a39ebd747038cd7b6045a27dd1349042afc5b1 100644
+index df2ecb5341eeec8ee573c290365eb3d49187f3ef..a36806ada89a54358ff3e3c76e5dfa57195827f6 100644
 --- a/firmware/tests/CMakeLists.txt
 +++ b/firmware/tests/CMakeLists.txt
-@@ -16,3 +16,27 @@ target_include_directories(motion_math_test PRIVATE
+@@ -16,3 +16,39 @@ target_include_directories(motion_math_test PRIVATE
  target_compile_features(motion_math_test PRIVATE cxx_std_17)
  
  add_test(NAME motion_math_test COMMAND $<TARGET_FILE:motion_math_test>)
@@ -3235,6 +3491,18 @@ index df2ecb5341eeec8ee573c290365eb3d49187f3ef..94a39ebd747038cd7b6045a27dd13490
 +    target_link_libraries(head_gesture_test PRIVATE smooth_ui_toolkit Threads::Threads)
 +    add_test(NAME head_gesture_test COMMAND head_gesture_test)
 +endif()
++
++# Both the review images and the eye tests use the rasterizer compiled into the device.
++add_library(saga_eye_art STATIC
++    ../main/stackchan/avatar/skins/saga/eye_art.cpp
++    ../main/stackchan/lipsync/face.cpp)
++target_include_directories(saga_eye_art PUBLIC ../main)
++target_compile_features(saga_eye_art PUBLIC cxx_std_17)
++add_executable(saga_eye_test saga_eye_test.cpp)
++target_link_libraries(saga_eye_test PRIVATE saga_eye_art)
++add_test(NAME saga_eye_test COMMAND saga_eye_test)
++add_executable(saga_face_preview saga_face_preview.cpp)
++target_link_libraries(saga_face_preview PRIVATE saga_eye_art)
 diff --git a/firmware/tests/battery_warnings_test.cpp b/firmware/tests/battery_warnings_test.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..300525cc511c59088a3aafc390e504b3667592ca
@@ -3619,7 +3887,7 @@ index 0000000000000000000000000000000000000000..484fc6ebd5ae219a549d77e1940f0ae2
 +}
 diff --git a/firmware/tests/lipsync_test.cpp b/firmware/tests/lipsync_test.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..95b3ca0a8b6135fbd7e5bfa69b2d28bd8f5ebe1e
+index 0000000000000000000000000000000000000000..1aa77ff5c581805754d4e716721bc86aeda2d8c1
 --- /dev/null
 +++ b/firmware/tests/lipsync_test.cpp
 @@ -0,0 +1,262 @@
@@ -3756,9 +4024,9 @@ index 0000000000000000000000000000000000000000..95b3ca0a8b6135fbd7e5bfa69b2d28bd
 +    // Thinking: short, to one side, a little askew.
 +    const MouthPose thinking = MouthGoal(Viseme::Rest, Mood::Doubt);
 +    expectNear(thinking.width, 52, 0, "thinking width");
-+    expectNear(thinking.x, 6, 0, "thinking x");
++    expectNear(thinking.x, -6, 0, "thinking x");
 +    expectNear(thinking.y, 1, 0, "thinking y");
-+    expectNear(thinking.tilt, -1, 0, "thinking tilt");
++    expectNear(thinking.tilt, 1, 0, "thinking tilt");
 +    expectNear(MouthGoal(Viseme::AH, Mood::Doubt).width, 54 - 24 * 0.2f * 0.34f, 1e-4f, "speaking while thinking");
 +
 +    // A smile bends the closed mouth fully and leaves OO almost round.
@@ -3884,6 +4152,144 @@ index 0000000000000000000000000000000000000000..95b3ca0a8b6135fbd7e5bfa69b2d28bd
 +    testFill();
 +    testStroke();
 +    return 0;
++}
+diff --git a/firmware/tests/saga_eye_test.cpp b/firmware/tests/saga_eye_test.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..46ae9f22cea4930ac400dd0afdc841d0933e4969
+--- /dev/null
++++ b/firmware/tests/saga_eye_test.cpp
+@@ -0,0 +1,83 @@
++/* SPDX-License-Identifier: MIT */
++#include <stackchan/avatar/skins/saga/eye_art.h>
++#include <algorithm>
++#include <array>
++#include <cstdlib>
++#include <iostream>
++#include <set>
++
++using namespace stackchan::avatar;
++using namespace stackchan::avatar::eye;
++
++namespace {
++
++void Check(bool ok, const char* label)
++{
++    if (!ok) {
++        std::cerr << label << '\n';
++        std::exit(1);
++    }
++}
++
++using Image = std::array<uint8_t, kTile * kTile>;
++
++Image Render(const Frame& frame)
++{
++    Image image{};
++    const auto box = Draw(frame, image.data(), kTile);
++    Check(box.left > 0 && box.top > 0 && box.right < kTile && box.bottom < kTile, "eye clipped by its tile");
++    Check(std::count_if(image.begin(), image.end(), [](int a) { return a > 100; }) > 30, "empty eye");
++    return image;
++}
++
++}  // namespace
++
++int main()
++{
++    std::set<Image> resting;
++    for (auto mood :
++         {Emotion::Neutral, Emotion::Happy, Emotion::Angry, Emotion::Sad, Emotion::Doubt, Emotion::Sleepy}) {
++        const auto rest = Sample(mood, true, 0);
++        resting.insert(Render(rest));
++        Check(Sample(mood, true, 1800) == rest, "entry gesture must settle");
++        for (uint32_t ms = 0; ms <= 6800; ms += 40) {
++            Render(Sample(mood, false, ms));
++            Render(Sample(mood, true, ms));
++        }
++    }
++    Check(resting.size() == 6, "all six poses must be distinct without the mouth");
++    const auto happy = Sample(Emotion::Happy, true, 200);
++    Check(happy.gesture == 255 && Render(happy) != Render(Sample(Emotion::Happy, true, 0)), "smiling squint");
++    const auto left = Sample(Emotion::Sleepy, true, 320), right = Sample(Emotion::Sleepy, false, 320);
++    Check(left.gesture > right.gesture && right.gesture > 0, "sleepy eyelids stagger");
++    const auto sad = Sample(Emotion::Sad, true, 120);
++    Check(
++        sad.gesture > Sample(Emotion::Sad, true, 360).gesture && sad.gesture > Sample(Emotion::Sad, false, 120).gesture,
++        "quiver decays and the far lid trails");
++    const auto still = Render(Sample(Emotion::Sad, true, 0)), quiver = Render(sad);
++    Check(still != quiver && std::equal(still.begin(), still.begin() + kTile * 15, quiver.begin(),
++                                         [](int a, int b) { return std::abs(a-b) <= 20; }),
++          "sad lower lid quivers, top of eye stays still");
++    for (bool leftEye : {false, true}) {
++        const auto open = Sample(Emotion::Neutral, leftEye, 0);
++        for (uint32_t onset : {5200u, 10800u}) {
++            Check(Sample(Emotion::Neutral, leftEye, onset) == open, "neutral starts each blink open");
++            Check(Sample(Emotion::Neutral, leftEye, onset + 40).blink > 0 &&
++                      Sample(Emotion::Neutral, leftEye, onset + 80).blink == 255, "neutral blink eases shut");
++            Check(Sample(Emotion::Neutral, leftEye, onset + 280) == open, "neutral blink reopens");
++        }
++        for (auto mood : {Emotion::Happy, Emotion::Angry, Emotion::Sad, Emotion::Doubt, Emotion::Sleepy}) {
++            const auto rest = Sample(mood, leftEye, 0);
++            for (uint32_t ms = 1520; ms <= 20000; ms += 40)
++                Check(Sample(mood, leftEye, ms) == rest, "non-neutral eyes hold after entry");
++        }
++        const auto thinking = Sample(Emotion::Doubt, leftEye, 0);
++        Check(Sample(Emotion::Doubt, leftEye, 5280, 0, 4, 4) == thinking, "thinking ignores blink and idle gaze");
++        const auto im = Render(thinking);
++        // Both dark pupils are in the upper-left quadrant, including the mirrored right eye.
++        Check(im[(kTile / 2 - 4) * kTile + kTile / 2 - 6] < 10 && im[(kTile / 2 + 3) * kTile + kTile / 2 + 6] > 230,
++              "thinking pupil direction");
++    }
++    Check(Render(Sample(Emotion::Neutral, true, 0, 100, 3, -2)) != Render(Sample(Emotion::Neutral, true, 0)),
++          "ordinary gaze moves the pupil");
++}
+diff --git a/firmware/tests/saga_face_preview.cpp b/firmware/tests/saga_face_preview.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..0d85436b359b59582f1b8f0209692fa03f956029
+--- /dev/null
++++ b/firmware/tests/saga_face_preview.cpp
+@@ -0,0 +1,43 @@
++/* Render a 320 x 240 resting mouth and an eye-animation frame with the firmware rasterizer.
++ * Usage: saga_face_preview neutral|happy|angry|sad|sleepy|thinking elapsed_ms > frame.pgm
++ * SPDX-License-Identifier: MIT
++ */
++#include <stackchan/avatar/skins/saga/eye_art.h>
++#include <algorithm>
++#include <array>
++#include <charconv>
++#include <cstdio>
++#include <string_view>
++
++using namespace stackchan::avatar;
++using namespace stackchan::lipsync;
++
++int main(int argc, char** argv)
++{
++    constexpr std::array<std::string_view, 6> names{"neutral", "happy", "angry", "sad", "thinking", "sleepy"};
++    if (argc != 3) return 1;
++    const auto found = std::find(names.begin(), names.end(), argv[1]);
++    if (found == names.end()) return 1;
++    uint32_t elapsed;
++    const std::string_view time = argv[2];
++    const auto end              = time.data() + time.size();
++    const auto parsed           = std::from_chars(time.data(), end, elapsed);
++    if (parsed.ec != std::errc{} || parsed.ptr != end) return 1;
++    const auto mood = static_cast<Emotion>(found - names.begin());
++    std::array<uint8_t, 320 * 240> screen{};
++    for (bool left : {true, false}) {
++        const auto frame  = eye::Sample(mood, left, elapsed);
++        const auto center = eye::Center(frame);
++        std::array<uint8_t, eye::kTile * eye::kTile> tile{};
++        eye::Draw(frame, tile.data(), eye::kTile);
++        const int x = static_cast<int>(center.x) - eye::kTile / 2;
++        const int y = static_cast<int>(center.y) - eye::kTile / 2;
++        for (int row = 0; row < eye::kTile; ++row)
++            std::copy_n(tile.data() + row * eye::kTile, eye::kTile, screen.data() + (y + row) * 320 + x);
++    }
++    Point points[kMouthPoints];
++    MouthOutline(MouthGoal(Viseme::Rest, static_cast<Mood>(mood)), {160, 146}, points);
++    Fill(points, kMouthPoints, screen.data(), 320, 240);
++    std::printf("P5\n320 240\n255\n");
++    return std::fwrite(screen.data(), 1, screen.size(), stdout) == screen.size() ? 0 : 1;
 +}
 diff --git a/firmware/tests/stubs/hal/hal.h b/firmware/tests/stubs/hal/hal.h
 new file mode 100644

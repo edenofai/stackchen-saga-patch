@@ -131,9 +131,9 @@ void testGoals()
     // Thinking: short, to one side, a little askew.
     const MouthPose thinking = MouthGoal(Viseme::Rest, Mood::Doubt);
     expectNear(thinking.width, 52, 0, "thinking width");
-    expectNear(thinking.x, 6, 0, "thinking x");
+    expectNear(thinking.x, -6, 0, "thinking x");
     expectNear(thinking.y, 1, 0, "thinking y");
-    expectNear(thinking.tilt, -1, 0, "thinking tilt");
+    expectNear(thinking.tilt, 1, 0, "thinking tilt");
     expectNear(MouthGoal(Viseme::AH, Mood::Doubt).width, 54 - 24 * 0.2f * 0.34f, 1e-4f, "speaking while thinking");
 
     // A smile bends the closed mouth fully and leaves OO almost round.

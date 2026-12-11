@@ -19,20 +19,7 @@ const lv_color_t kBlack = lv_color_black();
 
 constexpr int kFaceWidth = 320, kFaceHeight = 240;
 
-// Eyes: the stock skin's places and sizes.
-constexpr int kEyeX = 70, kEyeY = -16;  // from the middle of the face
-constexpr int kEyeBox = 32, kEyeSize = 20;
-constexpr int kReach  = 16;  // pixels a feature moves at position 100
-
-// Thinking: both eyes up and aside, the far one narrowed, each turned a little outward, under a brow.
-constexpr int kThinkX = 9, kThinkY = -5;
-constexpr int kThinkLid[]  = {95, 82};  // left, right
-constexpr int kThinkTurn   = 50;        // tenths of a degree
-constexpr float kBrowThick = 3.4f;
-constexpr Point kBrows[][3] = {{{80, 82}, {88, 80}, {98, 86}}, {{222, 90}, {232, 84}, {240, 86}}};
-
-// Weight and turn of the left eye for each emotion, as in the stock skin. The right eye turns the other way.
-constexpr int kEyeLooks[][2] = {{100, 0}, {72, 1550}, {70, 450}, {70, -400}, {100, 0}, {35, -50}};
+constexpr int kReach = 16;  // pixels a feature moves at position 100
 
 // Mouth: its picture, and where the middle of a neutral mouth sits in it.
 constexpr int kMouthLeft = 104, kMouthTop = 116, kMouthWidth = 112, kMouthHeight = 72;
@@ -64,10 +51,24 @@ void SagaAvatar::init(lv_obj_t* parent, const lv_font_t* font)
     _pannel->setBgColor(kBlack);
     _pannel->removeFlag(LV_OBJ_FLAG_SCROLLABLE);
 
-    _key_elements.leftEye      = std::make_unique<SagaEye>(_pannel->get(), true);
-    _key_elements.rightEye     = std::make_unique<SagaEye>(_pannel->get(), false);
+    const uint32_t now = esp_timer_get_time() / 1000;
+
+    _key_elements.leftEye      = std::make_unique<SagaEye>(_pannel->get(), true, now);
+    _key_elements.rightEye     = std::make_unique<SagaEye>(_pannel->get(), false, now);
     _key_elements.mouth        = std::make_unique<SagaMouth>(_pannel->get());
     _key_elements.speechBubble = std::make_unique<DefaultSpeechBubble>(_pannel->get(), kAmber, kBlack, font);
+}
+
+void SagaAvatar::setEmotion(const Emotion& emotion)
+{
+    if (getEmotion() == Emotion::Neutral && emotion != Emotion::Neutral) {
+        // A neutral idle glance can still be held when the new expression arrives.
+        leftEye().setPosition({0, 0});
+        rightEye().setPosition({0, 0});
+        mouth().setPosition({0, 0});
+        mouth().setRotation(0);
+    }
+    Avatar::setEmotion(emotion);
 }
 
 Container* SagaAvatar::getPanel() const
@@ -92,6 +93,8 @@ SagaLayer::SagaLayer(lv_obj_t* parent, int left, int top, int width, int height)
     lv_canvas_set_draw_buf(_canvas, _buffer);
     lv_obj_set_style_image_recolor(_canvas, kAmber, 0);
     lv_obj_set_style_image_recolor_opa(_canvas, LV_OPA_COVER, 0);
+    lv_obj_set_style_transform_pivot_x(_canvas, width / 2, 0);
+    lv_obj_set_style_transform_pivot_y(_canvas, height / 2, 0);
     lv_obj_align(_canvas, LV_ALIGN_CENTER, _x, _y);
 }
 
@@ -137,6 +140,13 @@ void SagaLayer::move(int x, int y)
     lv_obj_set_pos(_canvas, _x + x, _y + y);
 }
 
+void SagaLayer::setTransform(int scale, int rotation)
+{
+    lv_obj_set_style_transform_scale_x(_canvas, scale, 0);
+    lv_obj_set_style_transform_scale_y(_canvas, scale, 0);
+    lv_obj_set_style_transform_rotation(_canvas, rotation, 0);
+}
+
 void SagaLayer::setHidden(bool hidden)
 {
     if (hidden == lv_obj_has_flag(_canvas, LV_OBJ_FLAG_HIDDEN)) {
@@ -147,128 +157,6 @@ void SagaLayer::setHidden(bool hidden)
     } else {
         lv_obj_remove_flag(_canvas, LV_OBJ_FLAG_HIDDEN);
     }
-}
-
-/* -------------------------------------------------------------------------- */
-/*                                    Eyes                                    */
-/* -------------------------------------------------------------------------- */
-SagaEye::SagaEye(lv_obj_t* parent, bool isLeftEye) : _is_left_eye(isLeftEye)
-{
-    _container = std::make_unique<Container>(parent);
-    _container->setRadius(0);
-    _container->setAlign(LV_ALIGN_CENTER);
-    _container->setBorderWidth(0);
-    _container->setBgOpa(0);
-    _container->removeFlag(LV_OBJ_FLAG_SCROLLABLE);
-    _container->setPadding(0, 0, 0, 0);
-    _container->setTransformPivot(kEyeBox / 2, kEyeBox / 2);
-    _container->setSize(kEyeBox, kEyeBox);
-
-    _eye = std::make_unique<Container>(_container->get());
-    _eye->setRadius(LV_RADIUS_CIRCLE);
-    _eye->align(LV_ALIGN_CENTER, 0, 0);
-    _eye->setBorderWidth(0);
-    _eye->setBgColor(kAmber);
-    _eye->removeFlag(LV_OBJ_FLAG_SCROLLABLE);
-
-    _eyelid = std::make_unique<Container>(_container->get());
-    _eyelid->setRadius(0);
-    _eyelid->align(LV_ALIGN_CENTER, 0, 0);
-    _eyelid->setBorderWidth(0);
-    _eyelid->setBgColor(kBlack);
-    _eyelid->removeFlag(LV_OBJ_FLAG_SCROLLABLE);
-
-    // The brow, in a picture just large enough to hold it.
-    Point stroke[kStrokePoints];
-    const Point* brow = kBrows[isLeftEye ? 0 : 1];
-    StrokeOutline(brow[0], brow[1], brow[2], kBrowThick, stroke);
-    float left = stroke[0].x, right = left, top = stroke[0].y, bottom = top;
-    for (const Point& point : stroke) {
-        left   = std::min(left, point.x);
-        right  = std::max(right, point.x);
-        top    = std::min(top, point.y);
-        bottom = std::max(bottom, point.y);
-    }
-    const int x = static_cast<int>(left) - 1, y = static_cast<int>(top) - 1;
-    const int width = (static_cast<int>(right) + 3 - x) & ~1, height = (static_cast<int>(bottom) + 3 - y) & ~1;
-    for (Point& point : stroke) {
-        point = {point.x - x, point.y - y};
-    }
-    _brow = std::make_unique<SagaLayer>(parent, x, y, width, height);
-    Fill(stroke, kStrokePoints, _brow->pixels(), _brow->stride(), height);
-
-    _weight = 100;
-    show();
-}
-
-void SagaEye::setPosition(const Vector2i& position)
-{
-    Element::setPosition(position);
-    show();
-}
-
-void SagaEye::setWeight(int weight)
-{
-    Feature::setWeight(weight);
-    show();
-}
-
-void SagaEye::setRotation(int rotation)
-{
-    Element::setRotation(rotation);
-    _turn = rotation;
-    show();
-}
-
-void SagaEye::setEmotion(const Emotion& emotion)
-{
-    if (getIgnoreEmotion()) {
-        return;
-    }
-    const auto& look = kEyeLooks[static_cast<int>(emotion)];
-    _thinking        = emotion == Emotion::Doubt;
-    _weight          = look[0];
-    _turn            = _is_left_eye ? look[1] : -look[1];
-    show();
-}
-
-void SagaEye::setVisible(bool visible)
-{
-    Element::setVisible(visible);
-    _container->setHidden(!visible);
-    show();
-}
-
-void SagaEye::setSize(int size)
-{
-    Feature::setSize(size);
-    show();
-}
-
-void SagaEye::show()
-{
-    // What the blink and gaze ask for is remembered while thinking, and shown again afterwards.
-    const int side = _is_left_eye ? -1 : 1;
-    int x = side * kEyeX, y = kEyeY, size = kEyeSize, lid = _weight, turn = _turn;
-    if (_thinking) {
-        x += kThinkX;
-        y += kThinkY;
-        lid  = kThinkLid[_is_left_eye ? 0 : 1];
-        turn = side * kThinkTurn;
-    } else {
-        x += map_range(_position.x, -100, 100, -kReach, kReach);
-        y += map_range(_position.y, -100, 100, -kReach, kReach);
-        size = map_range(_size, -100, 100, 8, kEyeBox);
-    }
-    _eye->setSize(size, size);
-    _eyelid->setSize(size, size);
-    _eyelid->setY(-size * lid / 100);
-    _container->setPos(x, y);
-    if (turn != _shown_turn) {  // a restyle redraws the eye even when nothing changed
-        _container->setRotation(turn);
-        _shown_turn = turn;
-    }
-    _brow->setHidden(!_thinking || !_visible);
 }
 
 /* -------------------------------------------------------------------------- */

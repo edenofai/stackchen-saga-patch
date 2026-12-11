@@ -30,3 +30,11 @@ cmake -S tests -B build/host-tests
 cmake --build build/host-tests
 ctest --test-dir build/host-tests --output-on-failure
 ```
+
+The host build also renders the Saga face at the LCD’s native 320 × 240 resolution. For example, from `firmware/`:
+
+```sh
+build/host-tests/saga_face_preview sad 120 > build/sad-quiver.pgm
+```
+
+Choose `neutral`, `happy`, `angry`, `sad`, `sleepy`, or `thinking`. The second argument is milliseconds since the emotion changed. The display tints these grayscale frames honey amber. Happy’s squint (200 ms), Sad’s quiver (120 ms), and Sleepy’s slow blink (800 ms) play once on entry. At 5280 ms, Neutral is mid-blink and the other five expressions hold their resting poses. On the robot, random idle glances also belong to Neutral.

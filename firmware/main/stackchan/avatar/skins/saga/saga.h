@@ -1,18 +1,18 @@
 /*
- * Saga's face for AI.AGENT: honey-amber eyes, a mouth that shapes each sound as the speaker plays it, and a
- * Thinking look with the eyes up and aside under two brows.
+ * Saga's honey-amber face for AI.AGENT.
  *
  * SPDX-License-Identifier: MIT
  */
 #pragma once
 #include "../default/default.h"
-#include <stackchan/lipsync/face.h>
+#include "eye_art.h"
 
 namespace stackchan::avatar {
 
 class SagaAvatar : public Avatar {
 public:
     void init(lv_obj_t* parent, const lv_font_t* font = &lv_font_montserrat_16);
+    void setEmotion(const Emotion& emotion) override;
     uitk::lvgl_cpp::Container* getPanel() const;
 
 private:
@@ -35,6 +35,7 @@ public:
     void redraw(const lipsync::Box& box);  // the pixels in box changed
     void move(int x, int y);               // from where it was made
     void setHidden(bool hidden);
+    void setTransform(int scale, int rotation);
 
 private:
     lv_obj_t* _canvas;
@@ -42,33 +43,23 @@ private:
     int _x, _y;
 };
 
-/**
- * @brief The stock eye in amber. While thinking it holds one look, whatever else moves the eyes
- *
- */
 class SagaEye : public Feature {
 public:
-    SagaEye(lv_obj_t* parent, bool isLeftEye);
-
-    void setPosition(const uitk::Vector2i& position) override;
-    void setWeight(int weight) override;
-    void setRotation(int rotation) override;
+    SagaEye(lv_obj_t* parent, bool left, uint32_t now);
     void setEmotion(const Emotion& emotion) override;
+    Emotion getEmotion() const override { return _emotion; }
     void setVisible(bool visible) override;
-    void setSize(int size) override;
+    void _update() override;
 
 private:
-    void show();
-
-    bool _is_left_eye;
-    bool _thinking = false;
-    int _turn      = 0;  // tenths of a degree clockwise, as asked for
-    int _shown_turn = 0;
-
-    std::unique_ptr<uitk::lvgl_cpp::Container> _container;
-    std::unique_ptr<uitk::lvgl_cpp::Container> _eye;
-    std::unique_ptr<uitk::lvgl_cpp::Container> _eyelid;
-    std::unique_ptr<SagaLayer> _brow;
+    SagaLayer _layer;
+    bool _left;
+    Emotion _emotion = Emotion::Neutral;
+    uint32_t _entered;
+    eye::Frame _drawn{};
+    bool _dirty = true;
+    lipsync::Box _box{};
+    int _x = 0, _y = 0, _scale = 256, _turn = 0;
 };
 
 /**

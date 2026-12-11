@@ -35,7 +35,7 @@ constexpr Look kLooks[] = {
     {12, 0, 5, 0, -1},    // Happy: a smile
     {-2, 0, -6, 0, -1},   // Angry: pressed
     {-10, 0, -4, 0, 2},   // Sad: a frown
-    {-1, -1, -24, 6, 1},  // Doubt: short, off to one side, a little askew
+    {-1, 1, -24, -6, 1},  // Doubt: short, off to one side, a little askew
     {0, 0, -12, 0, 3},    // Sleepy: small and low
 };
 

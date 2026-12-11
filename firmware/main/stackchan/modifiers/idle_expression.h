@@ -26,7 +26,9 @@ public:
 
     void _update(Modifiable& stackchan) override
     {
-        if (!stackchan.hasAvatar() || stackchan.avatar().isModifyLocked()) {
+        if (!stackchan.hasAvatar()) return;
+        auto& face = stackchan.avatar();
+        if (face.isModifyLocked() || face.getEmotion() != avatar::Emotion::Neutral) {
             return;
         }
 
@@ -36,7 +38,7 @@ public:
         }
 
         // 执行随机微表情
-        perform_idle_emotion(stackchan.avatar());
+        perform_idle_emotion(face);
 
         // 计算下一次触发时间
         uint32_t delay = Random::getInstance().getInt(_interval_min, _interval_max);
