@@ -3,13 +3,13 @@
 ![StackChan, The Local Agent Saga. A smiling robot towers over a keycap city at sunset.](docs/banners/pocket-kaiju-hero.webp)
 
 
-A customized stack connects the factory **AI.AGENT** app on your M5Stack StackChan to your Mac. Run the agent locally on Apple Silicon or stream the conversation through OpenAI Realtime.
+A customized stack connects the factory **AI.AGENT** app on your M5Stack StackChan to your Mac. Run the agent locally or stream the conversation through OpenAI Realtime.
 
 [Power up](#chapter-1-power-up) · [Choose a voice](#chapter-2-choose-a-voice) · [Connect the robot](#chapter-3-make-contact) · [Try a scene](#chapter-4-try-a-scene) · [Tune StackChan](#chapter-5-tune-stackchan) · [Stackchan Saga Patch](#chapter-6-stackchan-saga-patch)
 
 ## Chapter 1. Power up
 
-You’ll need a Mac, Python 3.13 or newer, `uv`, and native Opus. On a fresh checkout, copy the example environment file into `.env`.
+You’ll need an Apple Silicon Mac, Python 3.13 or newer, `uv`, and native Opus. On a fresh checkout, copy the example environment file into `.env`.
 
 ```sh
 brew install uv opus ffmpeg
@@ -24,7 +24,7 @@ Run `openssl rand -hex 24` and paste the result as `STACKCHAN_TOKEN` in `.env`. 
 
 Run one bridge at a time. Stop the running bridge before switching modes.
 
-### Local on Apple Silicon
+### Local (default)
 
 Qwen3-ASR listens, a model on any OpenAI-compatible server handles the conversation, and Kokoro speaks. With the server on your Mac, such as LM Studio, Ollama, or [oMLX](docs/omlx.md), audio, photos, and reasoning stay on it. Web search uses DuckDuckGo by default (no API key needed); set `TAVILY_API_KEY` in `.env` to enable Tavily under **Local agent** in **Settings**.
 
