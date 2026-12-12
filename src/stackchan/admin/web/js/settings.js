@@ -9,7 +9,7 @@ let settings = null;        // { data, schema, etag, restart_needed }
 let settingsError = null;   // why settings.json didn't load, shown on the Settings tab
 let draft = null;           // unsaved settings
 let llm = { url: null, models: [], error: null };  // the model ids the server at local.base_url lists
-const fields = new Map();   // settings path -> { box, message, node } for showing errors and redrawing a field
+const fields = new Map();   // settings path -> { box, message, node, layout } for showing errors and redrawing a field
 let stopSpy = null;         // detaches the sidebar scroll-spy when settings re-renders or closes
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);

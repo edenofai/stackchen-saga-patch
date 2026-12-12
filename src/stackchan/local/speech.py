@@ -14,9 +14,14 @@ from .sentences import HAN
 from .vad import RATE as MIC_RATE
 
 
+def model_name(repo):
+    """The Hugging Face repo's name without its owner."""
+    return repo.rsplit("/", 1)[-1]
+
+
 def local_model(repo, root):
     """Return models/<name>, downloading the Hugging Face repo there on first use."""
-    path = root / repo.rsplit("/", 1)[-1]
+    path = root / model_name(repo)
     if not (path / "config.json").exists() or not any(path.glob("*.safetensors")):
         from huggingface_hub import snapshot_download
         logging.info("Downloading %s to %s", repo, path)
@@ -96,7 +101,7 @@ class Speech:
                 sound = np.clip(np.asarray(part.audio[0], np.float32), -1, 1)
                 audio.append(sound)
                 if mouth_cues:
-                    timed = visemes.spans(getattr(part, "phonemes", None), getattr(part, "pred_dur", None),
+                    timed = visemes.runs(getattr(part, "phonemes", None), getattr(part, "pred_dur", None),
                                           self.tts.vocab, len(sound))
                     if timed is None:
                         logging.warning("Kokoro timing unavailable for %r; moving the mouth by volume", text)

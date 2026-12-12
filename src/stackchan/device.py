@@ -62,13 +62,13 @@ class Device:
         self.sent_samples = 0
         self._request_id = 0
         self._pending = {}
-        self._pcm = bytearray()
-        self._cues = deque()  # ordered (pose, first, last) for the audio in _pcm, in samples counted from _at
-        self._at = 0  # where _pcm starts on that count
-        self._clock = None
-        self._started = 0
-        self._waited = []
-        self._epoch = 0
+        self._pcm = bytearray()  # speech not yet sent, less than a frame unless play() is pacing it
+        self._spans = deque()  # ordered (pose, first, last) for the audio in _pcm, on the _pcm_start timeline
+        self._pcm_start = 0  # where _pcm[0] falls on the cue timeline, which only advances for a lip-sync robot
+        self._play_start = None  # loop time the device began playing this speech, moved later by each stall
+        self._tts_start = 0  # loop time "tts start" was sent
+        self._stalls = []  # seconds the device sat quiet waiting for audio
+        self._epoch = 0  # stop() bumps this, so a play() that began before it stops sending
         self.goodbye = False  # end_conversation was called: hang up once StackChan has said goodbye
         self.active_at = asyncio.get_running_loop().time()
 
@@ -89,9 +89,10 @@ class Device:
                 await asyncio.sleep(0.5)
             if not self.goodbye or HEAD not in self.tools:
                 break
+            # Centering the head takes a moment; if someone spoke or a reply started meanwhile, wait again.
             quiet_since = self.active_at
             try:
-                await self.read(HEAD, yaw=0, pitch=0)
+                await self.call_tool(HEAD, yaw=0, pitch=0)
             except Exception as exc:  # A failed or missing servo reply must still allow sleep.
                 logging.warning("Could not center the head after goodbye: %r", exc)
             if not self.speaking and not self.turn_busy() and self.active_at == quiet_since:
@@ -145,7 +146,7 @@ class Device:
             self.discovered.set()
         return self.tools
 
-    async def read(self, tool, **arguments):
+    async def call_tool(self, tool, **arguments):
         """Call a firmware tool that answers in JSON, such as self.get_device_status, and return its answer."""
         result = await self.rpc("tools/call", {"name": tool, "arguments": arguments})
         if result.get("isError"):
@@ -189,9 +190,9 @@ class Device:
         if not self.speaking:
             self.speaking = True
             self.sent_samples = 0
-            self._clock = None
-            self._waited = []
-            self._started = asyncio.get_running_loop().time()
+            self._play_start = None
+            self._stalls = []
+            self._tts_start = asyncio.get_running_loop().time()
             await self.send("tts", state="start")
 
     async def play(self, pcm, flush=False, cues=()):
@@ -200,9 +201,9 @@ class Device:
         cues are the PCM's mouth poses as (pose, samples) runs; a robot with lip-sync gets them in each frame."""
         epoch = self._epoch
         if self.visemes:
-            first = self._at + len(self._pcm) // 2
+            first = self._pcm_start + len(self._pcm) // 2
             for pose, samples in cues:
-                self._cues.append((pose, first, first + samples))
+                self._spans.append((pose, first, first + samples))
                 first += samples
         self._pcm.extend(pcm)
         loop = asyncio.get_running_loop()
@@ -212,40 +213,40 @@ class Device:
             # The frame's poses are settled here with its audio, before anything below can wait.
             mouth = None
             if self.visemes:
-                mouth = visemes.frame(self._cues, self._at)
-                self._at += SAMPLES
-                while self._cues and self._cues[0][2] <= self._at:
-                    self._cues.popleft()
+                mouth = visemes.frame(self._spans, self._pcm_start)
+                self._pcm_start += SAMPLES
+                while self._spans and self._spans[0][2] <= self._pcm_start:
+                    self._spans.popleft()
             await self.start_speaking()
-            if self._clock is None:
-                await asyncio.sleep(self._started + self.SETTLE - loop.time())
+            if self._play_start is None:
+                await asyncio.sleep(self._tts_start + self.SETTLE - loop.time())
                 if epoch != self._epoch:
                     break
-                self._clock = loop.time()
-            elif (idle := loop.time() - self._clock - self.sent_samples / RATE) > 0:
-                self._clock += idle  # the device played everything and went quiet; this frame starts now
-                self._waited.append(idle)
+                self._play_start = loop.time()
+            elif (idle := loop.time() - self._play_start - self.sent_samples / RATE) > 0:
+                self._play_start += idle  # the device played everything and went quiet; this frame starts now
+                self._stalls.append(idle)
             await self.ws.send_bytes(self.audio.encode(frame, mouth))
             self.sent_samples += SAMPLES
-            queued = self._clock + self.sent_samples / RATE - loop.time()
+            queued = self._play_start + self.sent_samples / RATE - loop.time()
             if queued > self.LEAD:
                 await asyncio.sleep(queued - self.LEAD)
 
     def played_samples(self):
-        if self._clock is None:
+        if self._play_start is None:
             return 0
-        elapsed = asyncio.get_running_loop().time() - self._clock
+        elapsed = asyncio.get_running_loop().time() - self._play_start
         return min(self.sent_samples, max(0, int(elapsed * RATE)))
 
     async def stop(self):
         self._epoch += 1
         self._pcm.clear()
-        self._cues.clear()
+        self._spans.clear()
         if self.speaking:
             self.speaking = False
             self.note_activity()
-            if self._waited:
+            if self._stalls:
                 logging.info("Speech paused %d time(s), %.1fs in all, waiting for the next audio",
-                             len(self._waited), sum(self._waited))
+                             len(self._stalls), sum(self._stalls))
             if not self.ws.closed:
                 await self.send("tts", state="stop")

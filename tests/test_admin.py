@@ -41,8 +41,6 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.prompts = make_prompts(self)
         self.settings_file = copy_settings(self)
-        # The copied settings.json may choose Tavily, which saves only with a key, so don't rely on the shell's.
-        self.enterContext(mock.patch.dict(os.environ, {"TAVILY_API_KEY": "tvly-test"}))
         self.log = Log()
         self.running = settings.model_copy(deep=True)  # a save updates it, so each test gets its own
         self.client = TestClient(TestServer(make_app("robot-secret", Backend(), Admin(
@@ -240,21 +238,9 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(set(expression), {"gesture"})
         self.assertEqual(expression["gesture"]["enum"], ["nod", "shake_head"])
 
-    async def test_web_search_setting_requires_tavily_key(self):
+    async def test_missing_tavily_key_does_not_block_saves(self):
+        """Without TAVILY_API_KEY, Local searches with DuckDuckGo and Home says so; saving settings still works."""
         path = "/admin/api/settings"
-        with mock.patch.dict(os.environ, {"TAVILY_API_KEY": ""}):
-            status, body, tag = await self.api("GET", path)
-            self.assertEqual(status, 200)
-            self.assertFalse(body["tavily_available"])
-            data = body["data"]
-            data["local"]["web_search"] = "tavily"
-            data["speech"]["voices"]["french"] = "af_bella"  # with another problem, the page shows both
-            status, error, _ = await self.api("PUT", path, {"data": data}, tag)
-            self.assertEqual(status, 400)
-            self.assertEqual(error["errors"], [
-                {"path": "speech.voices.french", "message": "af_bella is not a French voice"},
-                {"path": "local.web_search", "message": "Set TAVILY_API_KEY in .env to use Tavily"}])
-
         with mock.patch.dict(os.environ, {"TAVILY_API_KEY": "tvly-test"}):
             _, body, tag = await self.api("GET", path)
             self.assertTrue(body["tavily_available"])
@@ -262,10 +248,20 @@ class AdminTest(unittest.IsolatedAsyncioTestCase):
             data["local"]["web_search"] = "tavily"
             status, _, tag = await self.api("PUT", path, {"data": data}, tag)
             self.assertEqual(status, 200)
-            saved = json.loads(self.settings_file.read_text(encoding="utf-8"))
-            self.assertEqual(saved["local"]["web_search"], "tavily")
-            data["local"]["web_search"] = "duckduckgo"
-            self.assertEqual((await self.api("PUT", path, {"data": data}, tag))[0], 200)
+
+        with mock.patch.dict(os.environ, {"TAVILY_API_KEY": ""}):  # the bridge restarted without the key
+            _, body, tag = await self.api("GET", path)
+            self.assertFalse(body["tavily_available"])
+            data = body["data"]
+            self.assertEqual(data["local"]["web_search"], "tavily")
+            data["speech"]["show_speech_bubble"] = not data["speech"]["show_speech_bubble"]  # an unrelated edit
+            status, _, tag = await self.api("PUT", path, {"data": data}, tag)
+            self.assertEqual(status, 200)
+            data["speech"]["voices"]["french"] = "af_bella"  # only real problems stop a save
+            status, error, _ = await self.api("PUT", path, {"data": data}, tag)
+            self.assertEqual(status, 400)
+            self.assertEqual(error["errors"], [
+                {"path": "speech.voices.french", "message": "af_bella is not a French voice"}])
 
     async def test_models(self):
         async def models(request):

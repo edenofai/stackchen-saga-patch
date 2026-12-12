@@ -13,12 +13,12 @@ from .status import Robots, announce
 
 
 def make_app(token, backend, admin=None):
-    """backend provides mic_rate, visemes (whether it sends lip-sync cues) and async start(), stop(),
-    session(device) and describe(). admin adds /admin."""
+    """backend provides mic_rate, visemes (whether it sends lip-sync cues), prompts, and async start(), stop(),
+    session(device), describe() and battery_speech(instructions, facts, level). admin adds /admin."""
     cameras = {}
     robots = Robots()
     active = {}
-    previous_complaints = {}
+    reminders = {}  # robot -> (number, band, line to retire, line) of its last battery reminder
     preparing = set()
 
     def authorized(request):
@@ -29,6 +29,7 @@ def make_app(token, backend, admin=None):
             raise web.HTTPUnauthorized()
         robot = request.headers.get("Device-Id")
         level = request.match_info["level"]
+        # The firmware asks at most once per band (5, 10, 20%: WarningStage in battery_warnings.h), never above 20%.
         if not robot or not level.isascii() or not level.isdigit() or len(level) > 2 or int(level) > 20:
             raise web.HTTPBadRequest()
         level = int(level)
@@ -48,19 +49,19 @@ def make_app(token, backend, admin=None):
         try:
             backend.prompts.reload()
             band = 5 if level <= 5 else 10 if level <= 10 else 20
-            last, last_band, previous, candidate = previous_complaints.get(robot, (-1, None, None, None))
+            last, last_band, retire, last_line = reminders.get(robot, (-1, None, None, None))
             # Older firmware sends only the level, so treat requests in the same band as retries.
-            delivery = int(played) if played is not None else last + (band != last_band)
-            if delivery != last:
-                previous = candidate if delivery == last + 1 else None
-            previous_line = previous or ("(first reminder)" if delivery == 0 else "(unavailable)")
-            facts = f"Previous line to retire: {previous_line}\nBattery: {level} percent."
+            number = int(played) if played is not None else last + (band != last_band)
+            if number != last:  # a new reminder: retire the last line only if the robot played it just before this
+                retire = last_line if number == last + 1 else None
+            retire_line = retire or ("(first reminder)" if number == 0 else "(unavailable)")
+            facts = f"Previous line to retire: {retire_line}\nBattery: {level} percent."
             async with asyncio.timeout(45):
                 line, pcm = await backend.battery_speech(backend.prompts["system/low-battery"], facts, level)
                 audio = await asyncio.to_thread(notification_ogg, pcm)
             if active.get(robot) is not device or busy() or (device and device.active_at != activity):
                 raise web.HTTPConflict()
-            previous_complaints[robot] = (delivery, band, previous, line)
+            reminders[robot] = (number, band, retire, line)
             logging.info("Battery reminder at %s%%: %s", level, line)
             return web.Response(body=audio, content_type="audio/ogg", headers={"Cache-Control": "no-store"})
         except web.HTTPException:

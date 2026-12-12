@@ -91,7 +91,6 @@ function renderBooleanField(path, node, value, ctx, layout) {
   const title = node.title || path.at(-1);
   const on = Boolean(value);
   const message = h("p", { class: "error", hidden: true });
-  const note = noteFor(key, value, ctx);
   let box;
 
   if (layout === "toggles") {
@@ -105,7 +104,7 @@ function renderBooleanField(path, node, value, ctx, layout) {
           h("span", { class: "field-title" }, title),
           node.description ? h("span", { class: "help" }, node.description) : null),
         toggle),
-      note, message);
+      message);
   } else {
     const stateText = h("span", { class: `switch-state${on ? " is-on" : ""}`, "aria-hidden": "true" }, on ? "On" : "Off");
     const toggle = h("input", {
@@ -122,7 +121,7 @@ function renderBooleanField(path, node, value, ctx, layout) {
         h("label", { for: id }, title),
         node.description ? h("p", { class: "help" }, node.description) : null),
       h("div", { class: "field-control" },
-        h("div", { class: "switch-control" }, stateText, toggle), note, message));
+        h("div", { class: "switch-control" }, stateText, toggle), message));
   }
 
   ctx.register(key, { box, message, node, layout });

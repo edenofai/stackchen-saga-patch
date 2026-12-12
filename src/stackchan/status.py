@@ -86,13 +86,13 @@ class Robots:
         if not robot["reports"]:  # not xiaozhi firmware, or too old to report its status
             return
         try:
-            robot.update(about(await device.read(INFO)))
+            robot.update(about(await device.call_tool(INFO)))
         except Exception as exc:  # reading details for Home must never disturb the conversation
             logging.info("StackChan did not report its firmware (%s)", str(exc) or type(exc).__name__)
         failed = False
         while True:
             try:
-                robot.update(condition(await device.read(STATUS)), checked=time.time())
+                robot.update(condition(await device.call_tool(STATUS)), checked=time.time())
             except Exception as exc:
                 if not failed:
                     logging.info("StackChan did not report its status (%s)", str(exc) or type(exc).__name__)

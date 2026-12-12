@@ -8,8 +8,9 @@ from langchain_core.tools import BaseTool
 from pydantic import ValidationError
 
 from ..camera import CAMERA
-from ..settings import Tools
-from ._base import ToolContext, ToolEntry, format_validation_error, tool_schema
+from ..prompts import system_prompt
+from ..settings import Invalid, Tools, problems
+from ._base import ToolContext, ToolEntry, tool_schema
 from ._head import HEAD, NATIVE_GESTURES, HeadController
 from .camera import make_take_photo
 from .conversation import make_end_conversation
@@ -18,7 +19,8 @@ from .head import make_turn_head
 from .search import make_search_web
 
 
-# Tools with fixed schemas. The expression schema depends on both settings and firmware capabilities.
+# Tools with fixed schemas, each under its switch in settings.tools (turn_head's is "look"). The expression schema
+# depends on both settings and firmware capabilities.
 REGISTRY: tuple[ToolEntry, ...] = (
     ToolEntry("end_conversation", make_end_conversation),
     ToolEntry("search_web", make_search_web, needs_search=True),
@@ -42,15 +44,7 @@ def _is_active(entry: ToolEntry, *, search: bool, device_tools: Collection[str],
     return True
 
 
-def system_prompt(prompts: Any, *, spoken: bool = False) -> str:
-    """The personality, with the plain-speech rule when a synthesizer reads the reply."""
-    personality = prompts["personality"]
-    if spoken:
-        return f"{personality}\n\n{prompts['system/spoken']}"
-    return personality
-
-
-def _bind_tools(
+def _build_tools(
     ctx: ToolContext, *, search: bool, device_tools: Collection[str], enabled: Tools,
 ) -> list[BaseTool]:
     expression = make_express(ctx, device_tools=device_tools, enabled=enabled)
@@ -63,11 +57,12 @@ def _bind_tools(
     return tools
 
 
-def tool_specs(*, search: bool, device_tools: Collection[str], enabled: Tools) -> list[dict]:
+def tool_specs(*, device_tools: Collection[str], enabled: Tools) -> list[dict]:
     """OpenAI function schemas for the tools a robot reporting device_tools would be offered, without a session."""
     # Factories only read ctx when their tool is invoked, so schema export needs no live device.
     no_ctx: Any = None
-    return [tool_schema(t) for t in _bind_tools(no_ctx, search=search, device_tools=device_tools, enabled=enabled)]
+    tools = _build_tools(no_ctx, search=enabled.search_web, device_tools=device_tools, enabled=enabled)
+    return [tool_schema(t) for t in tools]
 
 
 class Toolbox:
@@ -95,7 +90,7 @@ class Toolbox:
 
     def langchain_tools(self) -> list[BaseTool]:
         """Active LangChain tools for this session: enabled in settings and supported by the connected robot."""
-        return _bind_tools(self.ctx, search=self.ctx.search is not None,
+        return _build_tools(self.ctx, search=self.ctx.search is not None,
                            device_tools=self.ctx.device.tools, enabled=self.enabled)
 
     def specs(self) -> list[dict]:
@@ -117,17 +112,15 @@ class Toolbox:
         if bound is None:
             return {"error": f"Tool '{name}' is not available."}, None
         # Validate explicitly so extra fields on 0-arg tools are also rejected (LangChain skips _parse_input for them).
-        validated = args
-        if bound.args_schema is not None:
-            try:
-                validated = bound.args_schema.model_validate(args).model_dump()
-            except ValidationError as exc:
-                return {"error": format_validation_error(exc)}, None
+        try:
+            validated = bound.args_schema.model_validate(args).model_dump()
+        except ValidationError as exc:
+            return {"error": str(Invalid(problems(exc)))}, None
         # Invoke the tool's coroutine directly in Realtime so LangChain's on_tool_end callback doesn't add an
         # extra event-loop yield after a gesture starts (which would let a concurrent abort cancel its result).
-        result = await bound.coroutine(**validated) if bound.coroutine is not None else await bound.ainvoke(validated)
-        image = self.ctx.consume_photo() if name == "take_photo" and isinstance(result, dict) and "error" not in result else None
-        return result, image
+        result = await bound.coroutine(**validated)
+        photo_taken = name == "take_photo" and "error" not in result
+        return result, self.ctx.consume_photo() if photo_taken else None
 
 
 __all__ = [
@@ -137,6 +130,5 @@ __all__ = [
     "NATIVE_GESTURES",
     "REGISTRY",
     "Toolbox",
-    "system_prompt",
     "tool_specs",
 ]

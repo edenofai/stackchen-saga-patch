@@ -12,7 +12,7 @@ from yarl import URL
 import opuslib_next as opus
 
 from stackchan.audio import Audio, FRAME_BYTES, FRAME_MS, RATE, SAMPLES
-from stackchan.battery import correct_reading
+from stackchan.battery import says_level
 from stackchan.camera import CAMERA
 from stackchan.device import Device
 from stackchan.realtime import Conversation, Realtime
@@ -115,7 +115,7 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             (19, "I only have nineteen percent battery left. Nice thumbs."),
         ):
             with self.subTest(transcript=transcript):
-                self.assertTrue(correct_reading(level, transcript))
+                self.assertTrue(says_level(level, transcript))
         for transcript in (
             "I have twenty-five percent battery left.",
             "I have twenty five percent battery left.",
@@ -126,7 +126,7 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             "I have five percent or twenty percent left.",
         ):
             with self.subTest(transcript=transcript):
-                self.assertFalse(correct_reading(5, transcript))
+                self.assertFalse(says_level(5, transcript))
 
     async def test_bootstrap_and_auth(self):
         for method in ("get", "post"):

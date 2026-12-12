@@ -1,6 +1,7 @@
 """Model-facing absolute head positioning."""
 
 import logging
+
 from langchain_core.tools import BaseTool, tool
 from pydantic import Field, StrictInt
 
@@ -21,18 +22,13 @@ def make_turn_head(ctx: ToolContext) -> BaseTool:
     @handle_device_errors
     async def turn_head(yaw: int, pitch: int) -> dict:
         """
-        Use this to turn your head to a specific position. 
+        Use this to turn your head to a specific position.
         Initial center position is yaw=0, pitch=5.
         """
-
         result = await ctx.head.look(yaw=yaw, pitch=pitch)
-        if result.get("isError") or "error" in result:
+        if result.get("isError"):
             logging.warning("turn_head failed: %s", result)
             return result
-        
-        return {
-            **result, 
-            "message": TURN_HEAD_SUCCESS_MESSAGE.format(yaw=yaw, pitch=pitch)
-        }
+        return {**result, "message": TURN_HEAD_SUCCESS_MESSAGE.format(yaw=yaw, pitch=pitch)}
 
     return turn_head

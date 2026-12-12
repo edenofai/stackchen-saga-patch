@@ -3,6 +3,7 @@ import base64
 import itertools
 import json
 import os
+import re
 import struct
 import tempfile
 import unittest
@@ -19,7 +20,7 @@ import opuslib_next as opus
 from stackchan import backend_for, tools, visemes
 from stackchan.audio import FRAME_BYTES, RATE, SAMPLES
 from stackchan.camera import CAMERA
-from stackchan.local import Local, Speech, agent
+from stackchan.local import Local, Speech, search as local_search
 from stackchan.local.sentences import Sentences
 from stackchan.local.speech import kokoro_voice
 from stackchan.local.vad import Endpointer, FRAME_BYTES as VAD_FRAME
@@ -28,6 +29,11 @@ from stackchan.server import make_app
 from stackchan.settings import settings
 from stackchan.tools import HEAD, NATIVE_GESTURES
 from support import make_prompts
+
+
+def unstamped(text):
+    """What the user said, without the local time the bridge stamps on it."""
+    return re.sub(r"^\[Local time: [^\]]+\]\n", "", text)
 
 
 class FakeSpeech:
@@ -273,9 +279,10 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([t["function"]["name"] for t in first["tools"]],
                              ["express", "end_conversation", "search_web", "turn_head"])
             system = first["messages"][0]["content"]
-            self.assertTrue(system.startswith("Test prompt\n\n"))
-            self.assertIn(self.prompts["system/spoken"], system)
-            self.assertTrue(system.endswith("The current local date and time is 2026-12-10 12:00AM (UTC+08:00)."))
+            self.assertEqual(system, f"Test prompt\n\n{self.prompts['system/spoken']}")
+            # The time goes with what was said, so the system prompt, and the model server's cache, stay the same.
+            self.assertEqual(first["messages"][-1]["content"],
+                             "[Local time: 2026-12-10 12:00AM (UTC+08:00)]\nHello! Look left.")
             self.assertEqual(second["messages"][0]["content"], system)
             results = [(m["role"], json.loads(m["content"])) for m in second["messages"][-2:]]
             self.assertEqual(results, [
@@ -290,10 +297,10 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             await self.say(device, "What did I say?")
             await self.reply(device)
             history = [(m["role"], m.get("content")) for m in self.requests[2]["messages"]]
-            self.assertTrue(history[0][1].endswith("The current local date and time is 2026-12-09 11:00AM (UTC-05:00)."))
-            self.assertIn(("user", "Hello! Look left."), history)
+            self.assertEqual(history[0], ("system", system))
+            self.assertIn(("user", "[Local time: 2026-12-10 12:00AM (UTC+08:00)]\nHello! Look left."), history)
             self.assertIn(("assistant", "I looked **left**."), history)
-            self.assertEqual(history[-1], ("user", "What did I say?"))
+            self.assertEqual(history[-1], ("user", "[Local time: 2026-12-09 11:00AM (UTC-05:00)]\nWhat did I say?"))
             await device.close()
 
             # After five minutes away the robot has slept, and it wakes to a blank conversation.
@@ -302,7 +309,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
                 self.replies = [sse({"content": "This is our first chat."})]
                 await self.say(device, "What did I say?")
                 await self.reply(device)
-            self.assertEqual([(m["role"], m["content"]) for m in self.requests[3]["messages"][1:]],
+            self.assertEqual([(m["role"], unstamped(m["content"])) for m in self.requests[3]["messages"][1:]],
                              [("user", "What did I say?")])
             await device.close()
 
@@ -405,7 +412,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             messages = self.requests[1]["messages"]
             self.assertEqual(messages[-3]["tool_calls"][0]["function"]["name"], "turn_head")
             self.assertEqual((messages[-2]["role"], messages[-2]["content"]), ("tool", "Interrupted by the user."))
-            self.assertEqual(messages[-1], {"role": "user", "content": "Never mind."})
+            self.assertEqual((messages[-1]["role"], unstamped(messages[-1]["content"])), ("user", "Never mind."))
             await device.close()
 
     async def test_abort_mid_batch_keeps_finished_results(self):
@@ -434,7 +441,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             })
             self.assertEqual((photo_result["tool_call_id"], photo_result["content"]),
                              ("call-take_photo", "Interrupted by the user."))
-            self.assertEqual(messages[-1], {"role": "user", "content": "Never mind."})
+            self.assertEqual((messages[-1]["role"], unstamped(messages[-1]["content"])), ("user", "Never mind."))
             await device.close()
 
     async def test_photo_is_shown_but_not_stored(self):
@@ -495,7 +502,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0.3)  # long enough for the words said before it to start playing
                 return {"answer": "Rain.", "sources": [{"title": "Example", "url": "https://example.org"}]}
 
-            self.enterContext(mock.patch.object(self.backend, "web_search", return_value=search))
+            self.enterContext(mock.patch.object(self.backend, "current_search", return_value=search))
             device, _ = await self.connect([])
             lookup = call("search_web", {"query": "Shanghai weather today"})
             self.replies = [sse({"role": "assistant", "content": "Let me look that up."}, lookup, finish="tool_calls"),
@@ -691,7 +698,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.speech.heard, [])  # the robot recognized the words, so ASR has nothing to do
             self.assertEqual(self.speech.spoken, [("Hey, what's up?", "english")])
             last = self.requests[0]["messages"][-1]
-            self.assertEqual((last["role"], last["content"]), ("user", "Hi, Stack Chan"))
+            self.assertEqual((last["role"], unstamped(last["content"])), ("user", "Hi, Stack Chan"))
             await device.close()
 
 
@@ -702,18 +709,18 @@ class TavilyTest(unittest.IsolatedAsyncioTestCase):
             found = {"answer": "Rain.", "results": [{"title": f"T{n}", "url": f"https://e.org/{n}",
                                                      "content": "x" * 900, "score": 0.9} for n in range(5)]}
             with mock.patch.object(TavilySearch, "ainvoke", mock.AsyncMock(return_value=found)) as invoke:
-                result = await agent.tavily_search()("weather in Shanghai today")
+                result = await local_search.tavily_search()("weather in Shanghai today")
             invoke.assert_awaited_once_with({"query": "weather in Shanghai today"})
             self.assertEqual(result, {"answer": "Rain.",
                                       "note": "Answer in one or two short spoken sentences with the key facts.",
                                       "sources": [{"title": f"T{n}", "url": f"https://e.org/{n}"} for n in range(3)]})
             with mock.patch.object(TavilySearch, "ainvoke", mock.AsyncMock(return_value={**found, "answer": None})):
-                result = await agent.tavily_search()("weather in Shanghai today")
+                result = await local_search.tavily_search()("weather in Shanghai today")
             self.assertEqual([len(s["content"]) for s in result["sources"]], [300, 300, 300])
             with mock.patch.object(TavilySearch, "ainvoke", mock.AsyncMock(side_effect=RuntimeError("quota"))):
-                self.assertIn("error", await agent.tavily_search()("anything"))
+                self.assertIn("error", await local_search.tavily_search()("anything"))
         with mock.patch.dict(os.environ, clear=True):
-            self.assertIsNone(agent.tavily_search())
+            self.assertIsNone(local_search.tavily_search())
 
 
 class DuckDuckGoTest(unittest.IsolatedAsyncioTestCase):
@@ -722,7 +729,7 @@ class DuckDuckGoTest(unittest.IsolatedAsyncioTestCase):
 
         found = [{"title": f"T{n}", "link": f"https://e.org/{n}", "snippet": "x" * 900} for n in range(5)]
         with mock.patch.object(DuckDuckGoSearchAPIWrapper, "results", return_value=found) as invoke:
-            search, provider = agent.web_search("duckduckgo")
+            search, provider = local_search.make_search("duckduckgo")
             self.assertEqual(provider, "duckduckgo")
             result = await search("weather in Shanghai today")
         invoke.assert_called_once_with("weather in Shanghai today", 3, source="text")
@@ -731,26 +738,26 @@ class DuckDuckGoTest(unittest.IsolatedAsyncioTestCase):
                                   "note": "Answer in one or two short spoken sentences with the key facts."})
         for empty in ([], [{"Result": "No good DuckDuckGo Search Result was found"}]):
             with mock.patch.object(DuckDuckGoSearchAPIWrapper, "results", return_value=empty):
-                self.assertEqual(await agent.duckduckgo_search()("nothing"),
+                self.assertEqual(await local_search.duckduckgo_search()("nothing"),
                                  {"error": "No results were found for this lookup."})
         with mock.patch.object(DuckDuckGoSearchAPIWrapper, "results", side_effect=RuntimeError("blocked")):
-            self.assertIn("error", await agent.duckduckgo_search()("anything"))
+            self.assertIn("error", await local_search.duckduckgo_search()("anything"))
         with mock.patch.dict(os.environ, clear=True), self.assertLogs(level="WARNING"):
-            fallback, provider = agent.web_search("tavily")
+            fallback, provider = local_search.make_search("tavily")
             self.assertEqual(provider, "duckduckgo")
             self.assertTrue(callable(fallback))
         with mock.patch.dict(os.environ, clear=True):
-            with mock.patch("stackchan.local.agent.urllib.request.getproxies",
+            with mock.patch("stackchan.local.search.urllib.request.getproxies",
                             return_value={"https": "http://127.0.0.1:1082"}):
-                agent.duckduckgo_search()
+                local_search.duckduckgo_search()
                 self.assertEqual(os.environ.get("DDGS_PROXY"), "http://127.0.0.1:1082")
         with mock.patch.dict(os.environ, {"DDGS_PROXY": "http://127.0.0.1:9999"}, clear=True):
-            with mock.patch("stackchan.local.agent.urllib.request.getproxies",
+            with mock.patch("stackchan.local.search.urllib.request.getproxies",
                             return_value={"https": "http://127.0.0.1:1082"}):
-                agent.duckduckgo_search()
+                local_search.duckduckgo_search()
                 self.assertEqual(os.environ.get("DDGS_PROXY"), "http://127.0.0.1:9999")
         with self.assertRaises(ValueError):
-            agent.web_search("other")
+            local_search.make_search("other")
 
 
 class PartsTest(unittest.TestCase):

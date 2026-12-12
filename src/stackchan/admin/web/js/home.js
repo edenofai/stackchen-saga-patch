@@ -49,11 +49,12 @@ function facts(rows) {
       h("td", {}, String(row.value), row.note ? h("span", { class: "note" }, row.note) : null)))));
 }
 
-// answered: while the bridge isn't answering, the bridge time of its last answer, when a connected robot was last confirmed.
-function robotCard(robot, answered) {
+// staleSince: while the bridge isn't answering, the bridge time of its last answer, when a connected robot was last
+// confirmed; otherwise unset.
+function robotCard(robot, staleSince) {
   const known = (value) => value !== null && value !== undefined;
-  const live = robot.connected && !answered;
-  const seen = robot.connected ? answered : robot.seen;
+  const live = robot.connected && !staleSince;
+  const seen = robot.connected ? staleSince : robot.seen;
   const foot = robot.reports === false ? "This firmware doesn't report battery or Wi-Fi."
     : live && !robot.checked ? "Reading from StackChan…" : null;
   return block("StackChan", live ? pill("ok", "Connected") : pill("", robot.connected ? "Unknown" : "Not connected"),

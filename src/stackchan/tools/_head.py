@@ -26,34 +26,34 @@ class HeadController:
         self.still_at = 0.0  # event loop time when the last head turn has settled, for the next to wait for
         self.gestures: set[asyncio.Task] = set()  # tasks holding the head until a started gesture ends
 
+    async def _settle(self) -> None:
+        """Wait out the last movement: the firmware would retarget a look that is still moving, or stop it short
+        to start a gesture. Call with the lock held."""
+        settling = self.still_at - asyncio.get_running_loop().time()
+        if settling > 0:
+            await asyncio.sleep(settling)
+
     async def look(self, yaw: int, pitch: int) -> dict:
-        return await self._move("look", yaw=yaw, pitch=pitch)
-
-    async def gesture(self, name: str, *, before_start: Callable[[], Awaitable[None]] | None = None) -> dict:
-        return await self._move(name, before_start=before_start)
-
-    async def _move(
-        self, name: str, *, before_start: Callable[[], Awaitable[None]] | None = None, **angles: int,
-    ) -> dict:
-        """Look or start a gesture once the movements asked for before it have finished and settled."""
-        await self.lock.acquire()
-        watching = False  # a started gesture keeps the head until it ends
-        try:
-            # The firmware would retarget a look that is still moving, or stop it short to start a gesture.
-            settling = self.still_at - asyncio.get_running_loop().time()
-            if settling > 0:
-                await asyncio.sleep(settling)
-            if name != "look":
-                # Reserve the head before sending the paired face so later actions cannot overtake this gesture.
-                if before_start is not None:
-                    await before_start()
-                result, watching = await self._start_gesture(NATIVE_GESTURES[name])
-                return result
+        """Turn the head once the movements asked for before it have finished and settled."""
+        async with self.lock:
+            await self._settle()
             try:
                 return await self.device.rpc("tools/call", {"name": HEAD, "arguments": {
-                    **angles, "speed": self.HEAD_SPEED}})
+                    "yaw": yaw, "pitch": pitch, "speed": self.HEAD_SPEED}})
             finally:  # a timed-out or interrupted command may also have started moving the head
                 self.still_at = asyncio.get_running_loop().time() + self.HEAD_SETTLE
+
+    async def gesture(self, name: str, *, before_start: Callable[[], Awaitable[None]] | None = None) -> dict:
+        """Start a gesture once the movements asked for before it have finished and settled."""
+        await self.lock.acquire()
+        watching = False  # a started gesture keeps the lock until it ends
+        try:
+            await self._settle()
+            # Reserve the head before sending the paired face so later actions cannot overtake this gesture.
+            if before_start is not None:
+                await before_start()
+            result, watching = await self._start_gesture(NATIVE_GESTURES[name])
+            return result
         finally:
             if not watching:
                 self.lock.release()
@@ -68,7 +68,7 @@ class HeadController:
         state = None
         try:
             async with asyncio.timeout_at(deadline):
-                state = (await self.device.read(tool, id=request_id))["state"]
+                state = (await self.device.call_tool(tool, id=request_id))["state"]
         finally:
             if state != "running":
                 await self._end_gesture(tool, request_id, state)
@@ -86,7 +86,7 @@ class HeadController:
             async with asyncio.timeout_at(deadline):
                 while state == "running":
                     await asyncio.sleep(self.GESTURE_POLL)
-                    state = (await self.device.read(tool, id=request_id, action="status"))["state"]
+                    state = (await self.device.call_tool(tool, id=request_id, action="status"))["state"]
             if state != "done":
                 logging.warning("%s ended early: %s", tool, state)
         except Exception as exc:  # nothing awaits this task, so say here what ended it

@@ -8,10 +8,10 @@ from pathlib import Path
 from aiohttp import web
 
 from .. import llm
-from ..prompts import REGISTRY
+from ..prompts import REGISTRY, system_prompt
 from ..settings import Conflict, Invalid, SettingsFile, schema, settings, validate
 from ..status import Log, row
-from ..tools import ALL_DEVICE_TOOLS, system_prompt, tool_specs
+from ..tools import ALL_DEVICE_TOOLS, tool_specs
 
 
 WEB = Path(__file__).with_name("web")
@@ -31,9 +31,8 @@ class Admin:
         self.running = running or settings
         self.log = log or Log()  # main() also hands it every log record
         self.started = time.time()
-        self.backend = self.robots = None
 
-    def register(self, app, authorized, backend=None, robots=None):
+    def register(self, app, authorized, backend, robots):
         """authorized(request) is the bridge's check that a request carries its token."""
         self.backend, self.robots = backend, robots
 
@@ -68,10 +67,9 @@ class Admin:
             after = int(request.query.get("after", "0"))
         except ValueError:
             return problem(400, "after must be a log line number")
-        bridge = [*(await self.backend.describe() if self.backend else []), *self.settings_rows()]
+        bridge = [*await self.backend.describe(), *self.settings_rows()]
         return web.json_response({"now": time.time(), "started": self.started, "bridge": bridge,
-                                  "robots": self.robots.report() if self.robots else [],
-                                  "log": self.log.since(after)})
+                                  "robots": self.robots.report(), "log": self.log.since(after)})
 
     def settings_rows(self):
         """A warning row when settings.json differs from what the bridge runs with, else no row."""
@@ -79,10 +77,14 @@ class Admin:
             data, _ = self.settings_file.read()
         except (OSError, ValueError):
             return [row("settings.json", "Unreadable", "Fix it before the bridge next starts", problem=True)]
-        if data != self.running.model_dump(mode="json"):
+        if self.restart_needed(data):
             return [row("settings.json", "Changed since the bridge started", "Restart the bridge to apply it",
                         problem=True)]
         return []
+
+    def restart_needed(self, data):
+        """Whether settings.json, as read, differs from what the bridge runs with."""
+        return data != self.running.model_dump(mode="json")
 
     async def list_prompts(self, request):
         return web.json_response({"prompts": self.prompts.catalog()})
@@ -108,7 +110,7 @@ class Admin:
         return web.json_response({
             "backend": backend, "search": search,
             "system": system_prompt(self.prompts, spoken=backend == "local"),
-            "tools": tool_specs(search=search, device_tools=ALL_DEVICE_TOOLS, enabled=preview_tools),
+            "tools": tool_specs(device_tools=ALL_DEVICE_TOOLS, enabled=preview_tools),
         })
 
     async def read_settings(self, request):
@@ -117,8 +119,7 @@ class Admin:
         except (OSError, ValueError) as exc:
             return problem(500, f"Can't read settings.json ({exc}). Fix the file, then try again.")
         # After a save only the settings that wait for a restart can differ, unless the file was edited by hand.
-        running = self.running.model_dump(mode="json")
-        return web.json_response({"data": data, "schema": schema(), "restart_needed": data != running,
+        return web.json_response({"data": data, "schema": schema(), "restart_needed": self.restart_needed(data),
                                   "tavily_available": bool(os.environ.get("TAVILY_API_KEY"))},
                                  headers={"ETag": tag})
 
@@ -127,17 +128,10 @@ class Admin:
         if not isinstance(body.get("data"), dict):
             return problem(400, "Send the settings as {\"data\": {...}}")
 
+        # A missing TAVILY_API_KEY is not an error here: the key lives in .env, not in settings.json, and Local falls
+        # back to DuckDuckGo without it, which Home and the Settings page both point out.
         def save(if_match):
-            errors = []
-            try:
-                validated = validate(body["data"])
-            except Invalid as exc:
-                errors = exc.errors
-            local = body["data"].get("local")  # the raw data, so this shows beside any validation errors
-            if isinstance(local, dict) and local.get("web_search") == "tavily" and not os.environ.get("TAVILY_API_KEY"):
-                errors.append({"path": "local.web_search", "message": "Set TAVILY_API_KEY in .env to use Tavily"})
-            if errors:
-                raise Invalid(errors)
+            validated = validate(body["data"])
             tag = self.settings_file.save(body["data"], if_match)
             self.running.apply(validated)
             return tag

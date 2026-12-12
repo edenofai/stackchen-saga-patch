@@ -40,7 +40,7 @@ class Camera:
                 logging.warning("The camera call finished without an available photo")
                 raise ValueError("The robot did not deliver a camera image.")
             return capture.jpeg
-        
+
         except TimeoutError:
             logging.warning("Timed out waiting for the device camera")
             raise
@@ -82,5 +82,5 @@ class Camera:
             raise web.HTTPBadRequest(text="Expected JPEG")
         capture.jpeg = jpeg
         logging.info("Received device JPEG (%d bytes)", len(jpeg))
-        
+
         return web.json_response({"success": True})

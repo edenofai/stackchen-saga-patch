@@ -12,12 +12,13 @@ from openai import APIError
 
 from .. import llm
 from ..battery import LEVEL_PLACEHOLDER, fill_battery_level
-from ..prompts import with_local_time
+from ..prompts import stamped
 from ..settings import settings
 from ..status import row
 from ..tools import Toolbox
-from . import agent
+from . import agent, search
 from .sentences import Sentences
+from .speech import model_name
 from .vad import RATE, Endpointer
 
 
@@ -25,8 +26,7 @@ STEPS = 12  # agent graph steps per reply: about five model calls with tool roun
 # The firmware sleeps once it has been idle this many seconds with no session open. A robot away this long has
 # (on battery) slept, and its next connection, from a tap or the wake word, starts a new, blank conversation.
 SLEEP = 300
-CHECK = 10  # seconds Home reuses the server's answer about the model
-SEARCH_LABELS = {"duckduckgo": "DuckDuckGo", "tavily": "Tavily"}
+MODEL_CHECK = 10  # seconds Home reuses the server's answer about the model
 
 
 def loaded(seconds):
@@ -37,17 +37,19 @@ class Local:
     mic_rate = RATE  # the endpointer's rate, which Qwen3-ASR also expects
     visemes = True  # Kokoro times every phoneme, so the robot's mouth can follow the words
 
-    def __init__(self, speech, prompts, memory):
-        self.speech, self.prompts, self.memory_path = speech, prompts, memory
+    def __init__(self, speech, prompts, memory_path):
+        self.speech, self.prompts, self.memory_path = speech, prompts, memory_path
         self.stack = contextlib.AsyncExitStack()
-        self.search_for = None  # the web_search setting self.search was made for
-        self.checked = (float("-inf"), None, None)  # when Home last asked the server, about which model, and the row
+        self.search = self.search_provider = None  # the search callable, and the provider it actually uses
+        self.search_setting = None  # the web_search setting self.search was made for
+        # When Home last asked the server, about which (url, model), and the row it showed.
+        self.model_check = (float("-inf"), None, None)
 
-    def web_search(self):
+    def current_search(self):
         """The web search settings.local names now, made again once it changes."""
-        if settings.local.web_search != self.search_for:
-            self.search_for = settings.local.web_search
-            self.search, self.search_provider = agent.web_search(self.search_for)
+        if settings.local.web_search != self.search_setting:
+            self.search_setting = settings.local.web_search
+            self.search, self.search_provider = search.make_search(self.search_setting)
         return self.search
 
     async def start(self):
@@ -72,28 +74,31 @@ class Local:
     async def describe(self):
         """The rows Home shows about this backend."""
         if settings.tools.search_web:
-            self.web_search()
-            fallback = self.search_provider != self.search_for  # Tavily chosen without its key
-            search_row = row("Web search", SEARCH_LABELS[self.search_provider],
+            self.current_search()
+            fallback = self.search_provider != self.search_setting  # Tavily chosen without its key
+            search_row = row("Web search", search.LABELS[self.search_provider],
                              "TAVILY_API_KEY is not set in .env" if fallback else None, problem=fallback)
         else:
             search_row = row("Web search", "Disabled")
         return [row("Mode", "Local"), await self.model_row(),
-                row("Speech recognition", settings.speech.asr.rsplit("/", 1)[-1], loaded(self.speech.ready.get("asr"))),
-                row("Speech synthesis", settings.speech.tts.rsplit("/", 1)[-1], loaded(self.speech.ready.get("tts"))),
+                row("Speech recognition", model_name(settings.speech.asr), loaded(self.speech.ready.get("asr"))),
+                row("Speech synthesis", model_name(settings.speech.tts), loaded(self.speech.ready.get("tts"))),
                 search_row]
 
     async def model_row(self):
-        """The language model and whether its server lists it, asked at most every CHECK seconds."""
-        url, model = about = settings.local.base_url, settings.local.model
-        asked, asked_about, cached = self.checked
-        if asked_about == about and time.monotonic() - asked < CHECK:
+        """The language model and whether its server lists it, asked at most every MODEL_CHECK seconds."""
+        url, model = settings.local.base_url, settings.local.model
+        asked, asked_about, cached = self.model_check
+        if asked_about == (url, model) and time.monotonic() - asked < MODEL_CHECK:
             return cached
         listed = await llm.models(url)
-        found = (row("Language model", model, f"No answer from {url}", problem=True) if listed is None
-                 else row("Language model", model, url) if model in listed
-                 else row("Language model", model, f"{url} doesn't list it", problem=True))
-        self.checked = (time.monotonic(), about, found)
+        if listed is None:
+            found = row("Language model", model, f"No answer from {url}", problem=True)
+        elif model in listed:
+            found = row("Language model", model, url)
+        else:
+            found = row("Language model", model, f"{url} doesn't list it", problem=True)
+        self.model_check = (time.monotonic(), (url, model), found)
         return found
 
     async def session(self, device):
@@ -132,8 +137,8 @@ class Conversation:
         self.backend, self.device, self.chat = backend, device, chat
         backend.prompts.reload()  # prompts edited since the last conversation apply from this one
         enabled = settings.tools
-        search = backend.web_search() if enabled.search_web else None
-        self.toolbox = Toolbox(device, backend.prompts, search, enabled=enabled)
+        lookup = backend.current_search() if enabled.search_web else None
+        self.toolbox = Toolbox(device, backend.prompts, lookup, enabled=enabled)
         self.photo = agent.Photo(self.toolbox.ctx)
         self.system = self.toolbox.instructions(spoken=True)
         self.summary = agent.summarizer(self.chat, backend.prompts["local/memory-summary"])
@@ -144,9 +149,8 @@ class Conversation:
         self.reply = None
         device.turn_busy = lambda: self.reply is not None or bool(self.vad.speech)
 
-    def agent(self, turn_time=None):
-        system = self.system if turn_time is None else with_local_time(self.system, turn_time)
-        return agent.build(self.chat, self.toolbox, self.photo, system, self.backend.memory, self.summary)
+    def agent(self):
+        return agent.build(self.chat, self.toolbox, self.photo, self.system, self.backend.memory, self.summary)
 
     async def run(self):
         discovery = asyncio.create_task(self.device.discover())
@@ -159,11 +163,11 @@ class Conversation:
                 elif kind == "wake":  # the wake word is the user's first line, so StackChan greets back
                     self.reply = asyncio.create_task(self.answer(data, time.perf_counter(), self.reply))
                 elif not self.device.speaking:  # the mic is ignored while StackChan talks
-                    speech = self.vad.feed(data) if kind == "audio" else self.vad.flush()
-                    if speech or self.vad.speech:
+                    utterance = self.vad.feed(data) if kind == "audio" else self.vad.flush()
+                    if utterance or self.vad.speech:
                         self.device.note_activity()
-                    if speech:  # answer in order, even if the previous turn is still being transcribed
-                        self.reply = asyncio.create_task(self.answer(speech, time.perf_counter(), self.reply))
+                    if utterance:  # answer in order, even if the previous turn is still being transcribed
+                        self.reply = asyncio.create_task(self.answer(utterance, time.perf_counter(), self.reply))
         finally:
             discovery.cancel()
             await asyncio.gather(discovery, return_exceptions=True)
@@ -177,15 +181,15 @@ class Conversation:
             await agent.close_interrupted_calls(self.agent(), self.config)
         await self.device.stop()
 
-    async def answer(self, speech, heard_at, previous=None):
+    async def answer(self, utterance, heard_at, previous=None):
         """Reply to an utterance's PCM, or to the words of the English wake word, which the robot recognized."""
         try:
             if previous:
                 await asyncio.gather(previous, return_exceptions=True)
-            if isinstance(speech, str):
-                text, language = speech, "english"
+            if isinstance(utterance, str):
+                text, language = utterance, "english"
             else:
-                text, language = await self.backend.speech.transcribe(speech)
+                text, language = await self.backend.speech.transcribe(utterance)
                 if not text:
                     return
                 logging.info("Heard (%s, ASR %.2fs): %s", language or "?", time.perf_counter() - heard_at, text)
@@ -193,7 +197,7 @@ class Conversation:
             await self.device.start_speaking()
             self.toolbox.begin_turn()
             voiced = asyncio.Queue()
-            writer = asyncio.create_task(self.think(text, language, voiced))
+            thinking = asyncio.create_task(self.think(text, language, voiced))
             try:
                 spoken = []
                 while (item := await voiced.get()) is not None:
@@ -205,10 +209,10 @@ class Conversation:
                     if settings.speech.show_speech_bubble:
                         await self.device.send("tts", state="sentence_start", text=sentence)
                     await self.device.play(pcm, cues=cues)
-                await writer
+                await thinking
             finally:  # wait for LangGraph to save what finished, so an abort can close the rest
-                writer.cancel()
-                await asyncio.gather(writer, return_exceptions=True)
+                thinking.cancel()
+                await asyncio.gather(thinking, return_exceptions=True)
             await self.device.play(b"", flush=True)
             if spoken:
                 logging.info("Replied: %s", " ".join(spoken))
@@ -239,9 +243,8 @@ class Conversation:
         voicer = asyncio.create_task(voice())
         try:
             sentences, message = Sentences(), None
-            turn = self.agent(self.device.local_now())
-            async for chunk, meta in turn.astream({"messages": [HumanMessage(text)]}, self.config,
-                                                  stream_mode="messages"):
+            heard = HumanMessage(stamped(text, self.device.local_now()))
+            async for chunk, meta in self.agent().astream({"messages": [heard]}, self.config, stream_mode="messages"):
                 if meta.get("langgraph_node") != "model" or not isinstance(chunk, AIMessageChunk):
                     continue
                 if chunk.id != message:  # a new model call after tools: finish the previous one's words

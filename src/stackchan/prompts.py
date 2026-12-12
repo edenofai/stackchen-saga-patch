@@ -37,18 +37,33 @@ class PromptError(Exception):
     pass
 
 
-def with_local_time(instructions, when):
+def local_time(when):
     period = "AM" if when.hour < 12 else "PM"
-    clock_time = f"{when.hour % 12 or 12}:{when.minute:02d}{period}"
-    return (f"{instructions}\n\nThe current local date and time is "
-            f"{when.date()} {clock_time} (UTC{when:%:z}).")
+    return f"{when.date()} {when.hour % 12 or 12}:{when.minute:02d}{period} (UTC{when:%:z})"
+
+
+def with_local_time(instructions, when):
+    return f"{instructions}\n\nThe current local date and time is {local_time(when)}."
+
+
+def stamped(text, when):
+    """A user message that says when it was said. The history keeps it, so each turn's prompt only extends the last
+    one and the model server reuses its cache; a time in the system prompt would change it every minute."""
+    return f"[Local time: {local_time(when)}]\n{text}"
+
+
+def system_prompt(prompts, *, spoken=False):
+    """The personality, with the plain-speech rule when a synthesizer reads the reply."""
+    personality = prompts["personality"]
+    if spoken:
+        return f"{personality}\n\n{prompts['system/spoken']}"
+    return personality
 
 
 def check(prompt, text):
     """Return the reasons text cannot replace prompt, if any."""
     if not text.strip():
         return ["Write something. An empty prompt would quietly change how StackChan behaves."]
-    
     missing = [name for name in prompt.placeholders if "{" + name + "}" not in text]
     if missing:
         return [f"Keep {{{name}}}: StackChan fills it in." for name in missing]

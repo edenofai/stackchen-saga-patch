@@ -30,7 +30,7 @@ EARLY = RATE * 45 // 1000  # samples every pose is moved ahead, out of the silen
 GAP = 3 * UNIT  # the longest break between two sounds that is not a pause: its time goes to the next sound
 
 
-def spans(phonemes, durations, vocab, samples):
+def runs(phonemes, durations, vocab, samples):
     """Return a (pose, samples) run for each sound in one Kokoro result, in order and covering all its audio.
 
     Kokoro drops the symbols its vocabulary lacks, then predicts a duration for each one left and for the

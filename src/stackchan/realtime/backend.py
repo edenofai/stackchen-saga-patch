@@ -8,7 +8,7 @@ import logging
 from aiohttp import ClientSession, ClientTimeout, WSMsgType
 
 from ..audio import RATE
-from ..battery import correct_reading, replace_battery_tag
+from ..battery import says_level, spell_level
 from ..prompts import with_local_time
 from ..settings import settings
 from ..status import row
@@ -27,7 +27,8 @@ def b64(data):
 PUSH_TO_TALK_TAIL = b64(bytes(RATE * 2 * (SILENCE_MS + 150) // 1000))  # silence past SILENCE_MS for cut-off turns
 
 
-async def recorded_line(api):
+async def read_reminder(api):
+    """The battery reminder's (transcript, PCM), once Realtime has finished it."""
     pcm, transcript = bytearray(), ""
     async for msg in api:
         if msg.type != WSMsgType.TEXT:
@@ -61,20 +62,22 @@ class Realtime:
     async def stop(self):
         pass
 
+    def connect(self, client):
+        """Open a Realtime socket with the configured model."""
+        return client.ws_connect(self.api_url, params={"model": settings.realtime.model},
+                                 headers={"Authorization": f"Bearer {self.key}"})
+
     async def battery_speech(self, instructions, facts, level):
         # A desk reminder can arrive without an open conversation. Use the configured Realtime voice.
-        realtime = settings.realtime
-        async with ClientSession() as client:
-            async with client.ws_connect(self.api_url, params={"model": realtime.model},
-                                         headers={"Authorization": f"Bearer {self.key}"}) as api:
-                await api.send_json({"type": "response.create", "response": {
-                    "conversation": "none", "output_modalities": ["audio"],
-                    "instructions": replace_battery_tag(level, instructions),
-                    "input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": facts}]}],
-                    "audio": {"output": {"voice": realtime.voice, "format": {"type": "audio/pcm", "rate": RATE}}},
-                }})
-                line, pcm = await recorded_line(api)
-        if not correct_reading(level, line):
+        async with ClientSession() as client, self.connect(client) as api:
+            await api.send_json({"type": "response.create", "response": {
+                "conversation": "none", "output_modalities": ["audio"],
+                "instructions": spell_level(level, instructions),
+                "input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": facts}]}],
+                "audio": {"output": {"voice": settings.realtime.voice, "format": {"type": "audio/pcm", "rate": RATE}}},
+            }})
+            line, pcm = await read_reminder(api)
+        if not says_level(level, line):
             raise ValueError(f"Realtime reminder did not open with the measured {level}% battery level")
         return line, pcm
 
@@ -89,8 +92,7 @@ class Realtime:
     async def session(self, device):
         realtime = settings.realtime
         async with ClientSession(timeout=ClientTimeout(total=None, sock_connect=15)) as client:
-            async with client.ws_connect(self.api_url, params={"model": realtime.model},
-                                         headers={"Authorization": f"Bearer {self.key}"}) as api:
+            async with self.connect(client) as api:
                 logging.info("Device connected to %s", realtime.model)
                 self.prompts.reload()  # prompts edited since the last conversation apply from this one
                 enabled = settings.tools
@@ -111,10 +113,8 @@ class Conversation:
         self.response_id = None
         self.user_speaking = False
         self.turn_time = None
-        self.reply_pending = None  # the pending reply's turn timestamp
+        self.pending_turn_time = None  # set while a reply waits to be requested: the time of the turn it answers
         self.reply_in_flight = False
-        device.turn_busy = lambda: (self.user_speaking or self.reply_pending is not None or self.reply_in_flight
-                                    or self.item_id is not None or not self.audio.empty())
         self.interrupted = False  # applies to the one requested response, including before its ID arrives
         # Reply audio, played by its own task so that the API is read, and calls run, while StackChan talks.
         # Entries are (item_id, pcm, end), and an item_id of None ends the speech.
@@ -122,6 +122,8 @@ class Conversation:
         self.item_id = None  # the audio item playing
         self.item_start = 0  # samples of this speech sent before that item
         self.calls = []  # the tasks running a response's tool calls, for an abort to cancel
+        device.turn_busy = lambda: (self.user_speaking or self.pending_turn_time is not None or self.reply_in_flight
+                                    or self.item_id is not None or not self.audio.empty())
 
     async def configure(self):
         pcm = {"type": "audio/pcm", "rate": RATE}
@@ -175,7 +177,7 @@ class Conversation:
         """Answer the wake word, which the robot recognized itself, as the user's first line."""
         await self.api.send_json({"type": "conversation.item.create", "item": {
             "type": "message", "role": "user", "content": [{"type": "input_text", "text": words}]}})
-        self.reply_pending = self.device.local_now()
+        self.pending_turn_time = self.device.local_now()
         self.toolbox.begin_turn()
         await self.reply_if_ready()
         if self.reply_in_flight:  # the robot's wait after "tts start" passes while the greeting is generated
@@ -222,8 +224,8 @@ class Conversation:
 
     async def reply_if_ready(self):
         # A committed turn can arrive while the previous response is still finishing.
-        if self.reply_pending is not None and not self.user_speaking and not self.reply_in_flight:
-            self.turn_time, self.reply_pending = self.reply_pending, None
+        if self.pending_turn_time is not None and not self.user_speaking and not self.reply_in_flight:
+            self.turn_time, self.pending_turn_time = self.pending_turn_time, None
             self.reply_in_flight = True
             await self.api.send_json({"type": "response.create", "response": {
                 "instructions": with_local_time(self.system, self.turn_time)}})
@@ -239,7 +241,7 @@ class Conversation:
                 self.device.note_activity()
             elif kind == "input_audio_buffer.committed":
                 self.user_speaking = False
-                self.reply_pending = self.device.local_now()
+                self.pending_turn_time = self.device.local_now()
                 self.device.note_activity()
                 self.toolbox.begin_turn()
                 await self.reply_if_ready()
@@ -265,7 +267,7 @@ class Conversation:
                 self.response_id = None
                 self.reply_in_flight = False
                 if followup:
-                    self.reply_pending = self.reply_pending or self.turn_time or self.device.local_now()
+                    self.pending_turn_time = self.pending_turn_time or self.turn_time or self.device.local_now()
                 elif not self.interrupted:
                     self.audio.put_nowait((None, b"", False))
                 self.interrupted = False

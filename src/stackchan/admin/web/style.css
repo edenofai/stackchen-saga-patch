@@ -26,6 +26,7 @@
   --danger-dot: #f97066;
   --warn: #fcc66b;
   --warn-soft: #2f2514;
+  --dirty: #f59e0b;  /* unsaved changes */
   --ok: #4ade80;
   --local: #7dd3e3;
   --local-soft: #12303b;
@@ -278,7 +279,7 @@ code { font-family: var(--mono); font-size: 0.88em; }
   background: var(--accent);
 }
 .item .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #f59e0b; visibility: hidden; }
+.dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--dirty); visibility: hidden; }
 .item.dirty .dot { visibility: visible; }
 
 .pane { padding: 28px 30px 26px; min-width: 0; }

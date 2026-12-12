@@ -8,7 +8,7 @@ from typing import Any
 
 from langchain_core.tools import BaseTool
 from langchain_core.utils.function_calling import convert_to_openai_function
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict
 
 from ._head import HeadController
 
@@ -71,22 +71,11 @@ def handle_device_errors(fn: Callable[..., Awaitable[dict]]) -> Callable[..., Aw
             return await fn(*args, **kwargs)
         except TimeoutError:
             return {"error": "Your body did not acknowledge the requested action in time"}
-        
         except (KeyError, IndexError, ValueError, TypeError) as exc:
             logging.debug("Tool %s failed: %r", fn.__name__, exc)
             return {"error": str(exc)}
 
     return wrapped
-
-
-def format_validation_error(exc: ValidationError) -> str:
-    """Format Pydantic argument validation errors into a short message the model can act on."""
-    parts = []
-    for item in exc.errors():
-        loc = ".".join(str(part) for part in item["loc"])
-        msg = item["msg"].removeprefix("Value error, ")
-        parts.append(f"{loc}: {msg}" if loc else msg)
-    return "; ".join(parts)
 
 
 def tool_schema(t: BaseTool) -> dict:
@@ -96,5 +85,4 @@ def tool_schema(t: BaseTool) -> dict:
     params.setdefault("properties", {})
     params["required"] = list(params.get("required", []))
     params["additionalProperties"] = False
-    
     return {"name": spec["name"], "description": spec["description"], "parameters": params}

@@ -11,7 +11,7 @@ from stackchan.audio import Audio, FRAME_BYTES, RATE, SAMPLES
 from stackchan.device import Device
 from stackchan.local.speech import Speech
 from stackchan.visemes import (AFTER, AH, BEFORE, CLOSED, EARLY, EE, GLIDES, NARROW, OO, REST, SCHWA, SLOT, SOUNDS,
-                               UNIT, frame, spans)
+                               UNIT, frame, runs)
 from support import ROOT
 
 
@@ -21,7 +21,7 @@ VOCAB = set(SOUNDS) | set(GLIDES) | set(BEFORE) | set(AFTER)
 
 
 def timed(phonemes, durations, vocab=VOCAB):
-    return spans(phonemes, durations, vocab, sum(durations) * UNIT)
+    return runs(phonemes, durations, vocab, sum(durations) * UNIT)
 
 
 def placed(runs, first=0):
@@ -71,11 +71,11 @@ class SpansTest(unittest.TestCase):
 
     def test_timing_that_does_not_add_up_is_refused(self):
         phonemes, durations = PEEKABOO
-        self.assertIsNone(spans(phonemes, durations[:-1], VOCAB, sum(durations) * UNIT))
-        self.assertIsNone(spans(phonemes, durations, VOCAB, sum(durations) * UNIT + 1))
+        self.assertIsNone(runs(phonemes, durations[:-1], VOCAB, sum(durations) * UNIT))
+        self.assertIsNone(runs(phonemes, durations, VOCAB, sum(durations) * UNIT + 1))
         for malformed in (None, 3, [[1, 1, 1]], [1.0, 1.0, 1.0], [3, -1, 1]):
             with self.subTest(durations=malformed):
-                self.assertIsNone(spans("p", malformed, VOCAB, 3 * UNIT))
+                self.assertIsNone(runs("p", malformed, VOCAB, 3 * UNIT))
 
     def test_every_symbol_kokoro_can_speak_has_a_pose(self):
         config = ROOT / "models/Kokoro-82M-bf16/config.json"
@@ -100,7 +100,7 @@ class SynthesisTest(unittest.TestCase):
         with mock.patch.dict("sys.modules", {"mlx": mlx, "mlx.core": mlx.core}), self.assertLogs(level="WARNING"):
             pcm, cues = speech._synthesize("Peekaboo!", "english")
         with mock.patch.dict("sys.modules", {"mlx": mlx, "mlx.core": mlx.core}), mock.patch(
-                "stackchan.local.speech.visemes.spans") as timing:
+                "stackchan.local.speech.visemes.runs") as timing:
             self.assertEqual(speech._synthesize("Peekaboo!", "english", mouth_cues=False), (pcm, []))
             timing.assert_not_called()
         expected = np.concatenate([part.audio[0] for part in parts])

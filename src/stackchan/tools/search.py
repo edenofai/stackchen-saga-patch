@@ -21,29 +21,18 @@ def make_search_web(ctx: ToolContext) -> BaseTool:
         "Let me look that up". After searching, briefly answer and name the source aloud.
         If the lookup fails, state the reason and do not guess.
         """
-        if not ctx.search:
-            logging.warning("search_web failed: Web search is unavailable.")
-            return {"error": "Web search is unavailable."}
-        
-        faces = ctx.faces
-
-        # show a doubtful face while the lookup runs.
+        faces_before = ctx.faces
         await ctx.device.send("llm", emotion="doubtful")
-
         try:
             result = await ctx.search(query.strip())
-
-            if result.get("isError") or "error" in result:
+            if "error" in result:
                 logging.warning("search_web failed: %s", result)
                 return result
-            
-            return {
-                **result, 
-                "message": "You searched the web."
-            }
-        
-        finally:  # flagged only now, so words said before the lookup still play with the face up
-            if ctx.faces == faces:  # a face picked in the same reply, so while it ran, stays up
+            return {**result, "message": "You searched the web."}
+        finally:
+            # Flag the face for ToolContext.speaking() to clear only now, so words queued before the lookup still
+            # play under it. A face express() picked while the lookup ran takes precedence.
+            if ctx.faces == faces_before:
                 ctx.looked_up = True
 
     return search_web
