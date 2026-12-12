@@ -2,12 +2,46 @@
 
 ![StackChan, The Local Agent Saga. A smiling robot towers over a keycap city at sunset.](docs/banners/pocket-kaiju-hero.webp)
 
+**Saga package** upgrades StackChan 1.6.2 with custom ESP32-S3 firmware, a bridge for **AI.AGENT**, and a new admin control plane.
 
-A customized stack connects the factory **AI.AGENT** app on your M5Stack StackChan to your Mac. Run the agent locally or stream the conversation through OpenAI Realtime.
+The bridge runs Qwen3-ASR, Kokoro TTS, and SQLite memory on Apple Silicon. Use an OpenAI-compatible model server such as LM Studio, Ollama, or oMLX for local reasoning and vision, or pass `--realtime` to stream the conversation through OpenAI Realtime. 
 
-[Power up](#chapter-1-power-up) · [Choose a voice](#chapter-2-choose-a-voice) · [Connect the robot](#chapter-3-make-contact) · [Try a scene](#chapter-4-try-a-scene) · [Tune StackChan](#chapter-5-tune-stackchan) · [Stackchan Saga Patch](#chapter-6-stackchan-saga-patch)
 
-## Chapter 1. Power up
+
+[Saga patch](#meet-stackchan-saga) · [Power up](#chapter-1-power-up) · [Choose a voice](#chapter-2-choose-a-voice) · [Connect the robot](#chapter-3-make-contact) · [Try a scene](#chapter-4-try-a-scene) · [Tune StackChan](#chapter-5-tune-stackchan)
+
+## Meet StackChan Saga
+
+Both Saga patches target M5Stack StackChan 1.6.2 at commit `0808a479`. The [firmware source](firmware/) in this repository builds v0.2.
+
+### Saga patch v0.1
+
+The first Saga firmware release introduced these features.
+
+- **Faster, smoother movement.** Head motion steps up from a 120 ms loop to a steady 20 ms clock, plus a gentle nod for “yes” and a graceful head shake for “absolutely not.”
+- **A new amber expression set.** Custom honey-amber eyes and animated lids let StackChan grin, sulk, blink naturally, and glance away when you give it something to think about.
+- **Phonetic lip-sync.** In Local mode, Kokoro phoneme timing drives real mouth shapes on the screen. Ask StackChan to say “banana” and watch its little mouth form the word.
+- **Steady speech while moving.** Audio stays ahead of motion and display work, so StackChan can look around mid-joke and still land the punchline.
+- **Low-battery attitude.** At 20%, 10%, and 5%, StackChan pulls a sad face and asks for the charger with a frankly unnecessary remark.
+- **Voice wake-up and steadier photos.** Say “Hi, StackChan.” for a spoken greeting instead of a chime, and ask what you’re holding for a vibration-settled camera shot.
+
+### Saga patch v0.2
+
+The current patch includes all v0.1 features and adds the changes below.
+
+- **Reworked amber expressions.** The eyes blink between expressions. Thinking glances up, Tired’s lids droop and recover, and idle glances belong to Neutral.
+- **Bridge retries.** If the bridge is unreachable at startup or when opening a voice session, StackChan retries after waits of 5, 10, and 30 seconds. 
+- **Robot-local time.** The firmware shares the robot’s time zone so the bridge can be hosted anywhere.
+
+To build and install Saga on your StackChan, follow the [firmware build guide](firmware/README.md).
+
+## Set up StackChan Saga
+
+---
+
+![StackChan turns toward a red origami crane on a lamp-lit workbench.](docs/banners/saga-firmware.webp)
+
+### Chapter 1. Power up
 
 You’ll need an Apple Silicon Mac, Python 3.13 or newer, `uv`, and native Opus. On a fresh checkout, copy the example environment file into `.env`.
 
@@ -20,11 +54,11 @@ cp .env.example .env
 
 Run `openssl rand -hex 24` and paste the result as `STACKCHAN_TOKEN` in `.env`. The same token goes in the robot’s connection URL. [Example environment file](.env.example)
 
-## Chapter 2. Choose a voice
+### Chapter 2. Choose a voice
 
 Run one bridge at a time. Stop the running bridge before switching modes.
 
-### Local (default)
+#### Local (default)
 
 Qwen3-ASR listens, a model on any OpenAI-compatible server handles the conversation, and Kokoro speaks. With the server on your Mac, such as LM Studio, Ollama, or [oMLX](docs/omlx.md), audio, photos, and reasoning stay on it. Web search uses DuckDuckGo by default (no API key needed); set `TAVILY_API_KEY` in `.env` to enable Tavily under **Local agent** in **Settings**.
 
@@ -36,7 +70,7 @@ uv run --locked --env-file .env stackchan
 
 The first start downloads any missing speech models to `models/` and warms them up. [Qwen3-ASR weights](https://huggingface.co/mlx-community/Qwen3-ASR-0.6B-8bit) · [Kokoro weights](https://huggingface.co/mlx-community/Kokoro-82M-bf16)
 
-### OpenAI Realtime
+#### OpenAI Realtime
 
 Pass `--realtime` to stream audio and send requested photos to `gpt-realtime-2.1`. Web search uses the OpenAI Responses API. Set `OPENAI_API_KEY` in `.env` before launching. [OpenAI model docs](https://developers.openai.com/api/docs/models/gpt-realtime-2.1)
 
@@ -46,7 +80,7 @@ The Realtime model menu in **Settings** offers `gpt-realtime-2.1`, `gpt-realtime
 uv run --locked --env-file .env stackchan --realtime
 ```
 
-## Chapter 3. Make contact
+### Chapter 3. Make contact
 
 1. Put the Mac and robot on the same trusted LAN. StackChan uses 2.4 GHz Wi-Fi, and the bridge uses HTTP and WebSocket on TCP port `12800`, set by `server.port` in `settings.json`. Allow incoming connections if macOS asks.
 
@@ -58,11 +92,11 @@ uv run --locked --env-file .env stackchan --realtime
 
    Over USB, follow **Method A**’s manual steps. Back up NVS first because the sample CSV replaces the partition, including saved Wi-Fi settings. Use your device’s reported partition size and put the full URL above in the `ota_url,data,string,...` row, including the token. Restore your original backup to undo the change. [USB setup guide](https://github.com/rudyll/stackchan-ai-server#method-a--write-nvs-key-recommended) · [Espressif partition tool](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-guides/partition-tables.html#partition-tool-parttool-py)
    
-3. For phonetic lip-sync in Local mode, nods, head shakes, steadier photos, and a greeting when you wake StackChan by voice, install the [Stackchan Saga Patch](#chapter-6-stackchan-saga-patch). You can use stock firmware for voice conversations.
+3. For phonetic lip-sync in Local mode, nods, head shakes, steadier photos, and a greeting when you wake StackChan by voice, install the StackChan Saga Patch using the [firmware build guide](firmware/README.md). You can use stock firmware for voice conversations.
 
 4. Reconnect Wi-Fi if needed, open **AI.AGENT**, then tap the screen or say **“Hi, StackChan.”** It shows up as connected on the [console](#chapter-5-tune-stackchan)’s **Home** page. [M5Stack wake-up guide](https://docs.m5stack.com/en/StackChan#ai-agent)
 
-## Chapter 4. Try a scene
+### Chapter 4. Try a scene
 
 | Say | What happens |
 | --- | --- |
@@ -80,7 +114,7 @@ With the current Saga firmware, an awake **AI.AGENT** warns once at **20%, 10%, 
 
 In local mode, `memory.sqlite` keeps conversation history per robot. Reconnect within five minutes to resume the conversation. After five minutes disconnected, the bridge starts a fresh conversation and retains the earlier history in SQLite.
 
-## Chapter 5. Tune StackChan
+### Chapter 5. Tune StackChan
 
 The bridge serves a console that shows how StackChan is doing and edits its prompts and settings. Start the bridge, open `http://127.0.0.1:12800/admin`, and enter `STACKCHAN_TOKEN`. The bridge prints this address when it starts. From another device, use your Mac’s LAN address. Opening `/admin#token=<STACKCHAN_TOKEN>` signs in directly.
 
@@ -96,32 +130,9 @@ The bridge serves a console that shows how StackChan is doing and edits its prom
 
 Secrets stay in `.env`. Set `STACKCHAN_SETTINGS` to load a settings file from somewhere else. [Settings](settings.json) · [Prompts](prompts/)
 
-## Chapter 6. Stackchan Saga Patch
+## For contributors
 
-![StackChan turns toward a red origami crane on a lamp-lit workbench.](docs/banners/saga-firmware.webp)
-
-Saga upgrades M5Stack StackChan 1.6.2. This repository builds it directly from [the firmware source](firmware/).
-
-- **Improved movement.** Stackchan moves so much faster and smooth. Plus a gentle nod for “yes,” a graceful head shake for “absolutely not.”
-- **A new expression set.** StackChan grins, sulks, and glances away when you give it something to think about.
-- **Better Lipsync.** Ask StackChan to say “banana” and watch its little mouth form the word.
-- **Low-battery warning.** StackChan asks for the charger with a frankly unnecessary remark.
-- **Steady speech.** StackChan can look around mid-joke and still land the punchline.
-
-<details>
-<summary>Build and install Saga</summary>
-
-Start in this repository. The [firmware build guide](firmware/README.md) covers fetching dependencies, building with ESP-IDF 6.1, verifying the exact image, and installing it on the robot.
-
-If you maintain a separate M5Stack checkout at `0808a479`, you can apply the [generated Saga patch](patches/stackchan-v1.6.2-saga-v0.2.patch) at its root before fetching dependencies.
-
-On hardware, we verified the flashed image by reading it back. StackChan negotiated lip-sync, played English and Mandarin replies with mouth cues, and returned to listening after each phrase. Earlier hardware checks covered skipping a forced update at startup, nodding, shaking the head, and sending a 320 × 240 photo to the Mac.
-
-</details>
-
-## Behind the story
-
-The bridge handles XiaoZhi connections, and both backends share the same device tools. [Bridge](src/stackchan/server.py) · [Local](src/stackchan/local/) · [Realtime](src/stackchan/realtime/) · [Device tools](src/stackchan/tools/) · [Console](src/stackchan/admin/)
+The bridge connects StackChan to the Local and Realtime backends. Both backends share the same device tools. [Bridge](src/stackchan/server.py) · [Local](src/stackchan/local/) · [Realtime](src/stackchan/realtime/) · [Device tools](src/stackchan/tools/) · [Console](src/stackchan/admin/)
 
 Run the bridge tests on an Apple Silicon Mac without a robot, models, or API credits.
 
@@ -129,16 +140,9 @@ Run the bridge tests on an Apple Silicon Mac without a robot, models, or API cre
 uv run --locked python -m unittest discover -s tests -v
 ```
 
-Run all four firmware host tests from this repository. They cover head gestures, motion math, lip-sync, and battery warnings.
+Run the host tests after changing firmware. [Firmware test instructions](firmware/README.md#run-the-firmware-tests)
 
-```sh
-python3 firmware/fetch_repos.py
-cmake -S firmware/tests -B firmware/build/host-tests
-cmake --build firmware/build/host-tests
-ctest --test-dir firmware/build/host-tests --output-on-failure
-```
-
-Make firmware changes in `firmware/`. Before committing them, regenerate the downloadable patch from the root of a full Git clone. The generator compares your working sources with the pinned upstream imports. The release tests check that the patch is current.
+Before committing firmware changes, regenerate and check the downloadable patch from the root of a full Git clone.
 
 ```sh
 python3 tools/generate_saga_patch.py
