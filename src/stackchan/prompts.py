@@ -39,7 +39,7 @@ class PromptError(Exception):
 
 def local_time(when):
     period = "AM" if when.hour < 12 else "PM"
-    return f"{when.date()} {when.hour % 12 or 12}:{when.minute:02d}{period} (UTC{when:%:z})"
+    return f"{when.date()} {when.hour % 12 or 12}:{when.minute:02d}{period}"
 
 
 def with_local_time(instructions, when):

@@ -222,7 +222,7 @@
 }
 .savebar-dock .state::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
 .savebar-dock .state.dirty { color: var(--accent-text); font-weight: 650; }
-.savebar-dock .state.dirty::before { background: var(--dirty); box-shadow: 0 0 0 3px rgb(245 158 11 / 0.2); }
+.savebar-dock .state.dirty::before { background: var(--dirty); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dirty) 20%, transparent); }
 .savebar-dock .state.ok::before { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent); }
 .savebar-dock .state.warn { color: var(--warn); }
 .savebar-dock .state.warn::before { background: var(--warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 22%, transparent); }

@@ -45,7 +45,6 @@ def make_express(ctx: ToolContext, *, device_tools: Collection[str], enabled: To
         Use this to express your emotion on your face, start a head movement, or do both.
         Provide at least one action.
         """
-
         if emotion is None and gesture is None:
             return {"error": "No action provided. Please specify at least one of 'emotion' or 'gesture'."}
 

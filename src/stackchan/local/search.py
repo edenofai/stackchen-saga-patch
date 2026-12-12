@@ -69,7 +69,7 @@ def duckduckgo_search():
     return search
 
 
-def make_search(provider="duckduckgo"):
+def make_search(provider):
     """Return (search callable, active provider). Falls back to DuckDuckGo when Tavily lacks TAVILY_API_KEY."""
     if provider not in LABELS:
         raise ValueError(f"Unknown web search provider: {provider}")

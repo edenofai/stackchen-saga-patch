@@ -282,7 +282,7 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(system, f"Test prompt\n\n{self.prompts['system/spoken']}")
             # The time goes with what was said, so the system prompt, and the model server's cache, stay the same.
             self.assertEqual(first["messages"][-1]["content"],
-                             "[Local time: 2026-12-10 12:00AM (UTC+08:00)]\nHello! Look left.")
+                             "[Local time: 2026-12-10 12:00AM]\nHello! Look left.")
             self.assertEqual(second["messages"][0]["content"], system)
             results = [(m["role"], json.loads(m["content"])) for m in second["messages"][-2:]]
             self.assertEqual(results, [
@@ -298,9 +298,9 @@ class LocalTest(unittest.IsolatedAsyncioTestCase):
             await self.reply(device)
             history = [(m["role"], m.get("content")) for m in self.requests[2]["messages"]]
             self.assertEqual(history[0], ("system", system))
-            self.assertIn(("user", "[Local time: 2026-12-10 12:00AM (UTC+08:00)]\nHello! Look left."), history)
+            self.assertIn(("user", "[Local time: 2026-12-10 12:00AM]\nHello! Look left."), history)
             self.assertIn(("assistant", "I looked **left**."), history)
-            self.assertEqual(history[-1], ("user", "[Local time: 2026-12-09 11:00AM (UTC-05:00)]\nWhat did I say?"))
+            self.assertEqual(history[-1], ("user", "[Local time: 2026-12-09 11:00AM]\nWhat did I say?"))
             await device.close()
 
             # After five minutes away the robot has slept, and it wakes to a blank conversation.

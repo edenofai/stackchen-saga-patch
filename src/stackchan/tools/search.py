@@ -1,6 +1,7 @@
 """Web search tool: looks up current public facts while showing a doubtful face."""
 
 import logging
+
 from langchain_core.tools import BaseTool, tool
 from pydantic import Field
 

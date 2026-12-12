@@ -83,7 +83,6 @@ class Admin:
         return []
 
     def restart_needed(self, data):
-        """Whether settings.json, as read, differs from what the bridge runs with."""
         return data != self.running.model_dump(mode="json")
 
     async def list_prompts(self, request):
@@ -128,8 +127,7 @@ class Admin:
         if not isinstance(body.get("data"), dict):
             return problem(400, "Send the settings as {\"data\": {...}}")
 
-        # A missing TAVILY_API_KEY is not an error here: the key lives in .env, not in settings.json, and Local falls
-        # back to DuckDuckGo without it, which Home and the Settings page both point out.
+        # A missing TAVILY_API_KEY doesn't block a save: Local falls back to DuckDuckGo, and Home and Settings say so.
         def save(if_match):
             validated = validate(body["data"])
             tag = self.settings_file.save(body["data"], if_match)

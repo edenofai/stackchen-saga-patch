@@ -63,12 +63,11 @@ class Realtime:
         pass
 
     def connect(self, client):
-        """Open a Realtime socket with the configured model."""
         return client.ws_connect(self.api_url, params={"model": settings.realtime.model},
                                  headers={"Authorization": f"Bearer {self.key}"})
 
     async def battery_speech(self, instructions, facts, level):
-        # A desk reminder can arrive without an open conversation. Use the configured Realtime voice.
+        # A desk reminder can arrive without an open conversation, so it opens its own socket.
         async with ClientSession() as client, self.connect(client) as api:
             await api.send_json({"type": "response.create", "response": {
                 "conversation": "none", "output_modalities": ["audio"],

@@ -29,7 +29,7 @@ def make_app(token, backend, admin=None):
             raise web.HTTPUnauthorized()
         robot = request.headers.get("Device-Id")
         level = request.match_info["level"]
-        # The firmware asks at most once per band (5, 10, 20%: WarningStage in battery_warnings.h), never above 20%.
+        # The firmware asks only at 20% or less (WarningStage in battery_warnings.h, whose bands `band` mirrors).
         if not robot or not level.isascii() or not level.isdigit() or len(level) > 2 or int(level) > 20:
             raise web.HTTPBadRequest()
         level = int(level)

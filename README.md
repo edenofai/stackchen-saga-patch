@@ -37,8 +37,6 @@ To build and install Saga on your StackChan, follow the [firmware build guide](f
 
 ## Set up StackChan Saga
 
----
-
 ![StackChan turns toward a red origami crane on a lamp-lit workbench.](docs/banners/saga-firmware.webp)
 
 ### Chapter 1. Power up
